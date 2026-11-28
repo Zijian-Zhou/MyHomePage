@@ -18,7 +18,7 @@
     <link rel="stylesheet" type="text/css" href="{% static 'css/index.css' %}?v={{ app_version }}.12">
     <link rel="stylesheet" href="{% static 'css/style.css' %}">
     <link rel="stylesheet" href="{% static 'css/admin/publication.css' %}?v=20260720-2">
-    <link rel="stylesheet" href="{% static 'css/home-cards.css' %}?v={{ app_version }}.11">
+    <link rel="stylesheet" href="{% static 'css/home-cards.css' %}?v={{ app_version }}.13">
     <link rel="stylesheet" href="{% static 'css/page-loader.css' %}?v={{ app_version }}.1">
     <link rel="stylesheet" href="{% static 'css/scrollbar.css' %}?v={{ app_version }}.2">
     <script src="{% static 'js/all.min.js' %}"></script>
@@ -43,6 +43,9 @@
                     {% endif %}
                     {% if show_research %}
                     <a href="{% url 'index' %}#research" class="nav-item">{% trans "Research" %}</a>
+                    {% endif %}
+                    {% if show_github %}
+                    <a href="{% url 'index' %}#github" class="nav-item">GitHub</a>
                     {% endif %}
                     {% if show_custom_sections %}
                         {% for section in sections %}

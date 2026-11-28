@@ -42,6 +42,7 @@ The application supports English and Simplified Chinese, Markdown content, ORCID
 - Publication attachments can be uploaded files or external URLs, with labels such as PDF, Slides, Code, Data, and Supplement.
 - News and research cards support summaries, optional Markdown detail pages, images, and previous/next navigation.
 - When a news or research summary is empty, it is generated from the first 300 words/characters of the content.
+- GitHub section: public repositories (name, description, language, stars, forks, last push) and the contribution heatmap, synced from the profile's GitHub username. With a GitHub token (read-only fine-grained token is enough) the heatmap comes from the GraphQL API; without one it is read from the public contributions page. Sync from Profile > **Sync GitHub now**, together with the publications (the profile list's **Sync now** and the bulk sync action include GitHub), or automatically (Auto-sync GitHub, same interval as publication sync); choose which repositories appear and their order under **GitHub Repositories** (forks start hidden; private repositories are never fetched). Each repository with a README gets a **View Details** page showing its root README: Markdown is rendered, relative links and images point to GitHub, and the HTML is cleaned with an allowlist (no scripts, styles, iframes or event handlers). READMEs are fetched again only after new pushes.
 - Custom homepage sections and ordered section items with Markdown rendering; an item can enable its own detail page with separate detail content (the card adds a View Details link); items collapse in the admin and have their own Save / Delete buttons, and the admin offers a Markdown preview for item content.
 - Independent asynchronous pagination for each homepage section; changing one section does not reset the others or reload the whole page.
 - Empty sections are omitted from both navigation and page content.
@@ -510,6 +511,7 @@ MyHomePage 是一个面向研究人员、学生、实验室和专业人士的自
 - 论文附件既可以上传本地文件，也可以填写外部 URL；内置 PDF、Slides、Code、Data、Supplement 等显示文字。
 - 新闻和研究项目支持摘要、图片、可选 Markdown 详情页，以及上一篇/下一篇导航。
 - 新闻或研究摘要为空时，自动截取正文前 300 个字词作为摘要。
+- GitHub 栏目：根据个人资料中的 GitHub 用户名同步公开仓库（名称、简介、语言、星标、复刻、最近推送）和贡献热力图。填写 GitHub 令牌（只读的细粒度令牌即可）时热力图来自 GraphQL API，未填写时读取公开贡献页面。可在个人资料中点击 **立即同步 GitHub**，个人资料列表的“立即同步”和批量同步也会一并同步 GitHub，或勾选“自动同步 GitHub”按同步间隔自动更新；在 **GitHub 仓库** 中选择显示哪些仓库及顺序（Fork 默认隐藏，从不获取私有仓库）。有 README 的仓库卡片会显示 **查看详情**，详情页展示仓库根目录的 README：渲染 Markdown，相对链接和图片指向 GitHub，HTML 经过白名单清理（不允许脚本、样式、iframe 和事件属性）。只有仓库有新的推送时才会重新获取 README。
 - 支持自定义主页栏目和有序栏目条目，内容可使用 Markdown；条目可启用独立详情页并单独填写详情内容（卡片显示“查看详情”链接）；后台条目可折叠，并带独立的保存 / 删除按钮，后台可对条目内容进行 Markdown 预览。
 - 每个栏目独立异步分页；切换某个栏目页码不会重置其他栏目，也不会刷新整个页面。
 - 数据数量为 0 的栏目不会出现在主页导航和内容区域。

@@ -13,6 +13,7 @@ from datetime import timedelta, datetime
 from .models import Profile, Publication, PublicationFile, Research, SystemConfig, ResourceMetricLog, News, Section, SectionItem, MediaFile, AIConfig
 from .models import footer_icon_type, is_safe_footer_href
 from .models import AuditLog
+from .models import GitHubRepository
 from . import audit
 from . import file_manager as fm
 from urllib.parse import urlencode
@@ -1309,6 +1310,7 @@ class CustomAdminSite(AdminSite):
             'news': _('News'),
             'section': _('Custom Sections'),
             'mediafile': '文件管理' if _is_zh_mode() else 'File Manager',
+            'githubrepository': 'GitHub 仓库' if _is_zh_mode() else 'GitHub Repositories',
             'auditlog': '日志审计' if _is_zh_mode() else 'Audit Logs',
         }
 
@@ -1470,6 +1472,7 @@ class ProfileAdminForm(forms.ModelForm):
             'researchgate_url': ('ResearchGate URL', 'ResearchGate 链接'),
             'auto_sync_orcid': ('Auto-sync ORCID', '自动同步 ORCID'),
             'auto_sync_google_scholar': ('Auto-sync Google Scholar', '自动同步 Google Scholar'),
+            'auto_sync_github': ('Auto-sync GitHub', '自动同步 GitHub'),
             'orcid_client_id': ('ORCID Client ID', 'ORCID Client ID'),
             'orcid_client_secret': ('ORCID Client Secret', 'ORCID Client Secret'),
             'orcid_access_token': ('ORCID Access Token', 'ORCID 访问令牌'),
@@ -1540,7 +1543,7 @@ class ProfileAdmin(DraftSaveMixin, BaseAdmin):
     search_fields = ('user__username', 'orcid_id', 'google_scholar_id')
     actions = ['sync_selected']
     form = ProfileAdminForm
-    readonly_fields = ('orcid_authorization',)
+    readonly_fields = ('orcid_authorization', 'github_sync')
     
     class Media:
         css = {
@@ -1561,13 +1564,15 @@ class ProfileAdmin(DraftSaveMixin, BaseAdmin):
         'orcid_id', 'orcid_client_id', 'orcid_client_secret', 'orcid_access_token',
         'orcid_authorization', 'auto_sync_orcid',
         'google_scholar_id', 'auto_sync_google_scholar',
-        'github_username', 'github_token',
+        'github_username', 'github_token', 'github_sync', 'auto_sync_github',
         'linkedin_url', 'linkedin_token',
         'researchgate_url',
     )
 
     def get_fieldsets(self, request, obj=None):
-        fields = [f for f in self.get_fields(request, obj) if f != 'orcid_authorized_at']
+        # Sync bookkeeping is shown in the ORCID / GitHub status rows, not as raw fields.
+        hidden = {'orcid_authorized_at', 'github_contributions', 'github_synced_at'}
+        fields = [f for f in self.get_fields(request, obj) if f not in hidden]
         platform = [f for f in self.PLATFORM_FIELDS if f in fields]
         rest = [f for f in fields if f not in self.PLATFORM_FIELDS]
         anchor = len(rest)
@@ -1601,6 +1606,63 @@ class ProfileAdmin(DraftSaveMixin, BaseAdmin):
             callback,
         )
     orcid_authorization.short_description = _bilingual_label('ORCID Authorization', 'ORCID 授权')
+
+    def github_sync(self, obj):
+        """Status of the GitHub sync plus a "Sync now" button."""
+        zh = _is_zh_mode()
+        if not obj or not obj.pk:
+            return '保存个人资料后即可同步。' if zh else 'Save the profile first, then sync.'
+        data = obj.github_contributions or {}
+        repos = obj.github_repositories.count()
+        if obj.github_synced_at:
+            when = timezone.localtime(obj.github_synced_at).strftime('%Y-%m-%d %H:%M')
+            status = format_html(
+                '<span class="profile-orcid-ok">{}</span>',
+                ('上次同步 {}：{} 个公开仓库，{} 次贡献' if zh else 'Synced {}: {} public repositories, {} contributions')
+                .format(when, repos, data.get('total', 0)),
+            )
+        else:
+            status = format_html('<span class="profile-orcid-missing">{}</span>', '尚未同步' if zh else 'Not synced yet')
+        source = ''
+        if data.get('source') == 'html':
+            source = ('热力图来自公开贡献页面（未使用令牌）。' if zh
+                      else 'Heatmap read from the public contributions page (no token used).')
+        elif data.get('source') == 'graphql':
+            source = '热力图来自 GitHub GraphQL API（使用令牌）。' if zh else 'Heatmap from the GitHub GraphQL API (token).'
+        return format_html(
+            '<div class="profile-orcid-auth">{}<a class="button" href="{}">{}</a>'
+            '<a class="button profile-edit-button" href="{}">{}</a></div>'
+            '<div class="profile-orcid-callback">{}</div>',
+            status,
+            reverse('admin:myHomePage_profile_github_sync', args=[obj.pk]),
+            '立即同步 GitHub' if zh else 'Sync GitHub now',
+            reverse('admin:myHomePage_githubrepository_changelist') + '?profile__id__exact={}'.format(obj.pk),
+            '管理仓库显示' if zh else 'Manage repositories',
+            source or ('只同步公开仓库的名称和基本信息，以及贡献热力图。' if zh
+                       else 'Only public repositories (name and basic info) and the contribution heatmap are synced.'),
+        )
+    github_sync.short_description = _bilingual_label('GitHub Sync', 'GitHub 同步')
+
+    def github_sync_view(self, request, pk):
+        from .github_service import GitHubError, sync_profile
+        profile = self.get_object(request, str(pk))
+        if profile is None:
+            raise Http404
+        if not self.has_change_permission(request, profile):
+            raise PermissionDenied
+        zh = _is_zh_mode()
+        try:
+            result = sync_profile(profile)
+            messages.success(request, (
+                'GitHub 同步完成：{repositories} 个公开仓库（新增 {created}，移除 {removed}），{contributions} 次贡献。' if zh
+                else 'GitHub synced: {repositories} public repositories ({created} new, {removed} removed), {contributions} contributions.'
+            ).format(**result))
+            audit.record('sync', object_repr=str(profile),
+                         message='GitHub sync: {repositories} repositories, {contributions} contributions ({source}).'.format(**result))
+        except GitHubError as exc:
+            messages.error(request, ('GitHub 同步失败：{}' if zh else 'GitHub sync failed: {}').format(exc))
+            audit.record('sync', status='failure', object_repr=str(profile), message='GitHub sync failed: {}'.format(exc))
+        return redirect(reverse('admin:myHomePage_profile_change', args=[profile.pk]))
 
     def orcid_authorize(self, request, pk):
         """Start ORCID OAuth for this profile; the callback stores the token on it."""
@@ -1669,6 +1731,8 @@ class ProfileAdmin(DraftSaveMixin, BaseAdmin):
             path('preview-bio/', self.admin_site.admin_view(self.preview_bio), name='profile-preview-bio'),
             path('<int:pk>/orcid-authorize/', self.admin_site.admin_view(self.orcid_authorize),
                  name='myHomePage_profile_orcid_authorize'),
+            path('<int:pk>/github-sync/', self.admin_site.admin_view(self.github_sync_view),
+                 name='myHomePage_profile_github_sync'),
             path('sync/<int:profile_id>/', self.admin_site.admin_view(self.sync_publications), name='sync-publications'),
         ]
         return custom_urls + urls
@@ -1718,6 +1782,9 @@ class ProfileAdmin(DraftSaveMixin, BaseAdmin):
                     error_msg = _('Google Scholar sync failed: %(error)s') % {'error': str(e)}
                     errors.append(error_msg)
                     logger.error(error_msg)
+
+            # GitHub (public repositories + heatmap)
+            github_note = self._sync_github_for(request, profile, errors)
             
             # 更新最后同步时间
             profile.last_sync_time = timezone.now()
@@ -1747,8 +1814,8 @@ class ProfileAdmin(DraftSaveMixin, BaseAdmin):
 
             audit.record(
                 'sync', status='failure' if errors else 'success', object_repr=str(profile),
-                message='New publications: {}. Duplicates merged: {}.{}'.format(
-                    net_new, dedupe_stats.get('removed', 0),
+                message='New publications: {}. Duplicates merged: {}.{}{}'.format(
+                    net_new, dedupe_stats.get('removed', 0), github_note,
                     (' Errors: ' + ' | '.join(str(e) for e in errors)) if errors else ''),
             )
         except Exception as e:
@@ -1812,7 +1879,7 @@ class ProfileAdmin(DraftSaveMixin, BaseAdmin):
             reverse('admin:myHomePage_profile_change', args=[obj.id]),
             '编辑' if _is_zh_mode() else 'Edit',
         )
-        if not (obj.orcid_id or obj.google_scholar_id):
+        if not (obj.orcid_id or obj.google_scholar_id or obj.github_username):
             sync = format_html('<span class="sync-button disabled">{}</span>', _('Not configured'))
         else:
             sync = format_html(
@@ -1824,9 +1891,32 @@ class ProfileAdmin(DraftSaveMixin, BaseAdmin):
     
     actions_column.short_description = _('Actions')
     
+    def _sync_github_for(self, request, profile, errors):
+        """GitHub part of a profile sync. Adds a success message, or appends the error to
+        `errors`; returns a short note for the audit log ('' when GitHub is not set up)."""
+        from .github_service import GitHubError, sync_profile
+        if not (profile.github_username or '').strip():
+            return ''
+        zh = _is_zh_mode()
+        try:
+            result = sync_profile(profile)
+        except GitHubError as exc:
+            errors.append(('GitHub 同步失败：{}' if zh else 'GitHub sync failed: {}').format(exc))
+            return ' GitHub: failed.'
+        except Exception as exc:  # network / unexpected
+            logger.exception('GitHub sync failed for %s', profile)
+            errors.append(('GitHub 同步失败：{}' if zh else 'GitHub sync failed: {}').format(exc))
+            return ' GitHub: failed.'
+        messages.success(request, (
+            'GitHub 已同步：{repositories} 个公开仓库，{contributions} 次贡献。' if zh
+            else 'GitHub synced: {repositories} public repositories, {contributions} contributions.'
+        ).format(**result))
+        return ' GitHub: {repositories} repositories, {contributions} contributions ({source}).'.format(**result)
+
     def sync_selected(self, request, queryset):
         total_imported = 0
         batch_errors = []
+        github_notes = []
         before_count = Publication.objects.count()
         sync_interval = SystemConfig.objects.filter(
             category='sync_interval',
@@ -1862,6 +1952,14 @@ class ProfileAdmin(DraftSaveMixin, BaseAdmin):
                 logger.error(f"Sync failed (Profile {profile.id}): {str(e)}")
                 messages.error(request, _('Sync failed (Profile %(id)d): %(error)s') % {'id': profile.id, 'error': str(e)})
                 batch_errors.append('{}: {}'.format(profile, e))
+
+            # GitHub runs on its own: a publication-sync failure does not skip it, and
+            # vice versa.
+            github_errors = []
+            github_notes.append(self._sync_github_for(request, profile, github_errors))
+            for error in github_errors:
+                messages.error(request, error)
+                batch_errors.append('{}: {}'.format(profile, error))
         
         # Ensure duplicates are merged after batch sync
         dedupe_stats = deduplicate_publications()
@@ -1881,8 +1979,8 @@ class ProfileAdmin(DraftSaveMixin, BaseAdmin):
         audit.record(
             'sync', status='failure' if batch_errors else 'success',
             object_repr=', '.join(str(p) for p in queryset)[:200],
-            message='Batch sync. New publications: {}. Duplicates merged: {}.{}'.format(
-                net_new, dedupe_stats.get('removed', 0),
+            message='Batch sync. New publications: {}. Duplicates merged: {}.{}{}'.format(
+                net_new, dedupe_stats.get('removed', 0), ''.join(github_notes),
                 (' Errors: ' + ' | '.join(batch_errors)) if batch_errors else ''),
         )
 
@@ -3443,6 +3541,53 @@ admin_site.register(AIConfig, AIConfigAdmin)
 admin_site.register(News, NewsAdmin)
 admin_site.register(Section, SectionAdmin)
 admin_site.register(MediaFile, MediaFileAdmin)
+
+
+class GitHubRepositoryAdmin(BaseAdmin):
+    """Public repositories synced from GitHub. Only "show on homepage" and the order are
+    edited here; everything else is refreshed by Profile > Sync GitHub now."""
+
+    list_display = ('repo_link', 'is_visible', 'order', 'language', 'stars', 'forks', 'pushed_display', 'flags')
+    list_editable = ('is_visible', 'order')
+    list_filter = ('is_visible', 'is_fork', 'is_archived', 'language')
+    search_fields = ('name', 'full_name', 'description', 'language')
+    ordering = ('-order', '-pushed_at')
+    fields = ('full_name', 'description', 'html_url', 'homepage', 'language', 'stars', 'forks', 'topics',
+              'is_fork', 'is_archived', 'default_branch', 'pushed_at', 'readme_name', 'readme_fetched_for',
+              'synced_at', 'is_visible', 'order')
+    readonly_fields = ('full_name', 'description', 'html_url', 'homepage', 'language', 'stars', 'forks', 'topics',
+                       'is_fork', 'is_archived', 'default_branch', 'pushed_at', 'readme_name', 'readme_fetched_for',
+                       'synced_at')
+
+    def has_add_permission(self, request):
+        return False
+
+    def repo_link(self, obj):
+        return format_html('<a href="{}" target="_blank" rel="noopener noreferrer">{}</a>', obj.html_url, obj.name)
+    repo_link.short_description = _bilingual_label('Repository', '仓库')
+    repo_link.admin_order_field = 'name'
+
+    def pushed_display(self, obj):
+        return timezone.localtime(obj.pushed_at).strftime('%Y-%m-%d') if obj.pushed_at else '-'
+    pushed_display.short_description = _bilingual_label('Last push', '最近推送')
+    pushed_display.admin_order_field = 'pushed_at'
+
+    def flags(self, obj):
+        zh = _is_zh_mode()
+        tags = []
+        if obj.is_fork:
+            tags.append('Fork')
+        if obj.is_archived:
+            tags.append('已归档' if zh else 'Archived')
+        return ', '.join(tags) or '-'
+    flags.short_description = _bilingual_label('Type', '类型')
+
+    def get_form(self, request, obj=None, **kwargs):
+        form = super().get_form(request, obj, **kwargs)
+        return _apply_zh_field_labels(form, {'is_visible': '在首页显示', 'order': '排序'})
+
+
+admin_site.register(GitHubRepository, GitHubRepositoryAdmin)
 
 
 class AuditLogAdmin(admin.ModelAdmin):

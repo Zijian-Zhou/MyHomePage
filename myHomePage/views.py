@@ -1,6 +1,6 @@
 from django.shortcuts import get_object_or_404, render, redirect
 from django.views import View
-from .models import Profile, Publication, PublicationFile, Research, News, Section, SectionItem, SystemConfig, MediaFile
+from .models import Profile, Publication, PublicationFile, Research, News, Section, SectionItem, SystemConfig, MediaFile, GitHubRepository
 from django.contrib.auth.decorators import login_required, user_passes_test
 from django.contrib import messages
 from django.utils.translation import gettext_lazy as _
@@ -63,6 +63,52 @@ def _safe_page(paginator, page_number):
         return paginator.page(1)
 
 
+LANGUAGE_COLORS = {
+    'Python': '#3572A5', 'Jupyter Notebook': '#DA5B0B', 'JavaScript': '#f1e05a', 'TypeScript': '#3178c6',
+    'HTML': '#e34c26', 'CSS': '#563d7c', 'Vue': '#41b883', 'Java': '#b07219', 'Kotlin': '#A97BFF',
+    'C': '#555555', 'C++': '#f34b7d', 'C#': '#178600', 'Go': '#00ADD8', 'Rust': '#dea584', 'Shell': '#89e051',
+    'PHP': '#4F5D95', 'Ruby': '#701516', 'Swift': '#F05138', 'MATLAB': '#e16737', 'R': '#198CE7',
+    'TeX': '#3D6117', 'Dart': '#00B4AB', 'Scala': '#c22d40', 'Dockerfile': '#384d54', 'Lua': '#000080',
+}
+MONTHS_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+
+def _github_calendar(data, is_chinese_page):
+    """Shape Profile.github_contributions for the heatmap: 7 cells per week (padded),
+    month labels at the first week of each month."""
+    from datetime import date
+    weeks = (data or {}).get('weeks') or []
+    if not weeks:
+        return None
+    columns, months, last_month = [], [], None
+    for index, week in enumerate(weeks):
+        cells = [None] * 7
+        for day in week:
+            try:
+                d = date.fromisoformat(day['date'])
+            except (KeyError, ValueError, TypeError):
+                continue
+            weekday = (d.weekday() + 1) % 7  # Sunday first, like GitHub
+            count = int(day.get('count') or 0)
+            label = ('{}：{} 次贡献'.format(day['date'], count) if is_chinese_page
+                     else '{} contribution{} on {}'.format(count, '' if count == 1 else 's', day['date']))
+            cells[weekday] = {'date': day['date'], 'count': count, 'level': min(4, max(0, int(day.get('level') or 0))),
+                              'label': label}
+            if d.month != last_month and d.day <= 7:
+                months.append({'column': index + 1,
+                               'label': '{}月'.format(d.month) if is_chinese_page else MONTHS_EN[d.month - 1]})
+                last_month = d.month
+        columns.append(cells)
+    if months and months[0]['column'] == 1 and len(months) > 1 and months[1]['column'] <= 3:
+        months.pop(0)  # avoid overlapping labels when the year starts late in a month
+    return {
+        'total': int((data or {}).get('total') or 0),
+        'weeks': columns,
+        'week_count': len(columns),
+        'months': months,
+    }
+
+
 def _build_home_context(request=None):
     cards_per_page = SystemConfig.get_cards_per_page()
     is_chinese_page = False
@@ -91,6 +137,16 @@ def _build_home_context(request=None):
     publications_page = _safe_page(publications_paginator, pub_page_num)
     research_page = _safe_page(research_paginator, research_page_num)
     news_page = _safe_page(news_paginator, news_page_num)
+
+    github_repos = GitHubRepository.objects.none()
+    github_calendar = None
+    if profile and profile.github_username:
+        github_repos = GitHubRepository.objects.filter(profile=profile, is_visible=True).order_by('-order', '-pushed_at')
+        github_calendar = _github_calendar(profile.github_contributions, is_chinese_page)
+    github_page = _safe_page(Paginator(github_repos, cards_per_page),
+                             request.GET.get('gh_page', '1') if request else '1')
+    for repo in github_page.object_list:
+        repo.language_color = LANGUAGE_COLORS.get(repo.language, '#8b949e')
 
     has_contact_data = bool(
         profile and (
@@ -130,6 +186,10 @@ def _build_home_context(request=None):
         'show_news': news_qs.exists(),
         'show_contact': has_contact_data,
         'show_custom_sections': bool(visible_sections),
+        'github_page': github_page,
+        'github_repos': github_page.object_list,
+        'github_calendar': github_calendar,
+        'show_github': bool(github_calendar or github_page.paginator.count),
         'cards_per_page': cards_per_page,
         'show_language_switcher': SystemConfig.is_chinese_enabled(),
     }
@@ -204,6 +264,24 @@ def news_detail(request, pk):
     context['previous_news'] = detail_news[current_index - 1] if current_index and current_index > 0 else None
     context['next_news'] = detail_news[current_index + 1] if current_index is not None and current_index + 1 < len(detail_news) else None
     return render(request, 'news_detail.html', context)
+
+
+def github_repo_detail(request, pk):
+    """Repository detail page: basic info + the root README (shown repositories only)."""
+    profile = Profile.objects.filter(is_active=True, is_draft=False).first()
+    if profile is None:
+        raise Http404
+    repos = list(GitHubRepository.objects.filter(profile=profile, is_visible=True).order_by('-order', '-pushed_at'))
+    index = next((i for i, r in enumerate(repos) if r.pk == pk), None)
+    if index is None:
+        raise Http404
+    repo = repos[index]
+    repo.language_color = LANGUAGE_COLORS.get(repo.language, '#8b949e')
+    context = _build_home_context(request)
+    context['repo'] = repo
+    context['previous_repo'] = repos[index - 1] if index > 0 else None
+    context['next_repo'] = repos[index + 1] if index + 1 < len(repos) else None
+    return render(request, 'github_repo_detail.html', context)
 
 
 def section_item_detail(request, pk):

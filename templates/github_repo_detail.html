@@ -1,0 +1,58 @@
+{% extends 'base.html' %}
+{% load i18n %}
+
+{% block title %}{{ repo.name }}{% endblock %}
+
+{% block content %}
+<div class="container">
+    <section class="section news-detail-section">
+        <div class="container">
+            <article class="news-item news-detail github-detail">
+                <div class="news-content">
+                    <h2 class="section-title news-detail-title">{{ repo.name }}</h2>
+                    <div class="news-detail-divider"></div>
+                    <div class="github-detail-meta">
+                        {% if repo.language %}<span><i class="github-lang-dot" style="background: {{ repo.language_color }};" aria-hidden="true"></i>{{ repo.language }}</span>{% endif %}
+                        <span><i class="far fa-star" aria-hidden="true"></i> {{ repo.stars }}</span>
+                        <span><i class="fas fa-code-branch" aria-hidden="true"></i> {{ repo.forks }}</span>
+                        {% if repo.pushed_at %}<span>{% if is_chinese_page %}更新于 {{ repo.pushed_at|date:"Y-m-d" }}{% else %}Updated {{ repo.pushed_at|date:"M j, Y" }}{% endif %}</span>{% endif %}
+                        <a href="{{ repo.html_url }}" target="_blank" rel="noopener noreferrer"><i class="fab fa-github" aria-hidden="true"></i> {% if is_chinese_page %}在 GitHub 上查看{% else %}View on GitHub{% endif %}</a>
+                        {% if repo.homepage %}<a href="{{ repo.homepage }}" target="_blank" rel="noopener noreferrer"><i class="fas fa-link" aria-hidden="true"></i> {% if is_chinese_page %}主页{% else %}Website{% endif %}</a>{% endif %}
+                    </div>
+                    {% if repo.description %}<p class="github-detail-desc">{{ repo.description }}</p>{% endif %}
+                    {% if repo.topics %}<div class="github-topics github-detail-topics">{% for topic in repo.topics %}<span>{{ topic }}</span>{% endfor %}</div>{% endif %}
+
+                    {% if repo.readme_html %}
+                    <div class="github-readme-head"><i class="fas fa-book-open" aria-hidden="true"></i> {{ repo.readme_name|default:"README" }}</div>
+                    {# Sanitised at sync time by myHomePage/readme_render.py (allowlist). #}
+                    <div class="content news-detail-content github-readme">{{ repo.readme_html|safe }}</div>
+                    {% else %}
+                    <p class="github-readme-empty">{% if is_chinese_page %}这个仓库没有 README。{% else %}This repository has no README.{% endif %}</p>
+                    {% endif %}
+
+                    <hr class="detail-content-end">
+                    <div class="publication-actions news-actions">
+                        <a href="{% url 'index' %}#github" class="paper-link publication-action">
+                            {% if is_chinese_page %}&#36820;&#22238; GitHub{% else %}{% trans "Back to" %} GitHub{% endif %}
+                        </a>
+                    </div>
+                    {% if previous_repo or next_repo %}
+                    <nav class="news-detail-nav" aria-label="GitHub">
+                        {% if previous_repo %}
+                        <a href="{% url 'github_repo_detail' previous_repo.pk %}" class="paper-link publication-action news-nav-link">
+                            {% if is_chinese_page %}&#19978;&#19968;&#20010;&#65306;{% else %}{% trans "Previous" %}: {% endif %}{{ previous_repo.name }}
+                        </a>
+                        {% endif %}
+                        {% if next_repo %}
+                        <a href="{% url 'github_repo_detail' next_repo.pk %}" class="paper-link publication-action news-nav-link">
+                            {% if is_chinese_page %}&#19979;&#19968;&#20010;&#65306;{% else %}{% trans "Next" %}: {% endif %}{{ next_repo.name }}
+                        </a>
+                        {% endif %}
+                    </nav>
+                    {% endif %}
+                </div>
+            </article>
+        </div>
+    </section>
+</div>
+{% endblock %}

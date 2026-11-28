@@ -85,6 +85,10 @@ class Profile(models.Model):
     auto_sync_orcid = models.BooleanField(default=False, help_text=_("Automatically sync publications from ORCID"))
     auto_sync_google_scholar = models.BooleanField(default=False, help_text=_("Automatically sync publications from Google Scholar"))
     last_sync_time = models.DateTimeField(null=True, blank=True)
+    # GitHub (public repositories + contribution heatmap, see services.GitHubService)
+    auto_sync_github = models.BooleanField(_('Auto-sync GitHub'), default=False)
+    github_synced_at = models.DateTimeField(_('GitHub synced at'), null=True, blank=True)
+    github_contributions = models.JSONField(_('GitHub contributions'), default=dict, blank=True)
     
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -982,6 +986,45 @@ class SectionItem(models.Model):
     def get_card_title(self):
         """Title shown on the card and detail page; falls back to the section title."""
         return self.get_display_title() or self.section.get_display_title()
+
+
+class GitHubRepository(models.Model):
+    """A public GitHub repository of a profile, kept up to date by the GitHub sync.
+
+    Only the display choices (visible / order) are edited in the admin; everything
+    else is overwritten by each sync.
+    """
+    profile = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name='github_repositories')
+    repo_id = models.BigIntegerField(_('GitHub ID'), unique=True)
+    name = models.CharField(_('Name'), max_length=200)
+    full_name = models.CharField(_('Full name'), max_length=300)
+    description = models.TextField(_('Description'), blank=True, default='')
+    html_url = models.URLField(_('URL'), max_length=500)
+    homepage = models.URLField(_('Homepage'), max_length=500, blank=True, default='')
+    language = models.CharField(_('Language'), max_length=60, blank=True, default='')
+    stars = models.PositiveIntegerField(_('Stars'), default=0)
+    forks = models.PositiveIntegerField(_('Forks'), default=0)
+    topics = models.JSONField(_('Topics'), default=list, blank=True)
+    is_fork = models.BooleanField(_('Fork'), default=False)
+    is_archived = models.BooleanField(_('Archived'), default=False)
+    pushed_at = models.DateTimeField(_('Last push'), null=True, blank=True)
+    default_branch = models.CharField(_('Default branch'), max_length=200, blank=True, default='')
+    # Root README (fetched again only after new pushes; rendered + sanitised at sync time)
+    readme_name = models.CharField(_('README file'), max_length=200, blank=True, default='')
+    readme_text = models.TextField(_('README source'), blank=True, default='')
+    readme_html = models.TextField(_('README (rendered)'), blank=True, default='')
+    readme_fetched_for = models.DateTimeField(_('README fetched for push'), null=True, blank=True)
+    is_visible = models.BooleanField(_('Show on homepage'), default=True)
+    order = models.IntegerField(_('Order'), default=0)
+    synced_at = models.DateTimeField(_('Synced at'), auto_now=True)
+
+    class Meta:
+        verbose_name = _('GitHub Repository')
+        verbose_name_plural = _('GitHub Repositories')
+        ordering = ['-order', '-pushed_at']
+
+    def __str__(self):
+        return self.full_name
 
 
 class MediaFile(models.Model):

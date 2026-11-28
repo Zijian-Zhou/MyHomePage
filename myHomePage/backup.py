@@ -15,6 +15,7 @@ If loading the data fails, the transaction is rolled back and the previous media
 files are moved back, so the site is left unchanged.
 """
 import io
+from datetime import timedelta
 import json
 import os
 import re
@@ -369,7 +370,17 @@ def _merge_history(snapshot):
             if row.get('user_id') not in existing_users:
                 row['user_id'] = None
             new_rows.append(AuditLog(**row))
-        AuditLog.objects.bulk_create(new_rows, batch_size=500)
+        originals = [obj.created_at for obj in new_rows]
+        created = AuditLog.objects.bulk_create(new_rows, batch_size=500)
+        # created_at is auto_now_add: the insert stamped "now" over the original time.
+        # Put the original times back (an audit trail must keep when things happened).
+        for obj, original in zip(created, originals):
+            obj.created_at = original
+        if created and all(obj.pk for obj in created):
+            AuditLog.objects.bulk_update(created, ['created_at'], batch_size=500)
+        else:
+            for obj in created:
+                AuditLog.objects.filter(**{f: getattr(obj, f) for f in AUDIT_IDENTITY if f != 'created_at'})                     .filter(created_at__gte=timezone.now() - timedelta(minutes=10)).update(created_at=obj.created_at)
 
     metric_rows = snapshot.get('metrics') or []
     if metric_rows:

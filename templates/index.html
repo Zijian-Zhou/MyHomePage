@@ -210,6 +210,82 @@
     </section>
     {% endif %}
 
+    <!-- GitHub Section -->
+    {% if show_github %}
+    <section id="github" class="section github-section">
+        <div class="container">
+            <h2 class="section-title">GitHub</h2>
+            {% if github_calendar %}
+            <div class="github-card github-calendar-card">
+                <div class="github-calendar-head">
+                    <strong>{% if is_chinese_page %}过去一年共 {{ github_calendar.total }} 次贡献{% else %}{{ github_calendar.total }} contribution{{ github_calendar.total|pluralize }} in the last year{% endif %}</strong>
+                    <a href="https://github.com/{{ profile.github_username|urlencode }}" target="_blank" rel="noopener noreferrer" class="github-profile-link">
+                        <i class="fab fa-github" aria-hidden="true"></i> {{ profile.github_username }}
+                    </a>
+                </div>
+                <div class="github-calendar-scroll">
+                    <div class="github-calendar-inner" style="--gh-weeks: {{ github_calendar.week_count }};">
+                        <div class="github-months" aria-hidden="true">
+                            {% for month in github_calendar.months %}<span style="grid-column: {{ month.column }};">{{ month.label }}</span>{% endfor %}
+                        </div>
+                        <div class="github-calendar" role="img" aria-label="{% if is_chinese_page %}GitHub 贡献热力图{% else %}GitHub contribution heatmap{% endif %}">
+                            {% for week in github_calendar.weeks %}{% for day in week %}{% if day %}<span class="gh-day gh-l{{ day.level }}" title="{{ day.label }}"></span>{% else %}<span class="gh-day gh-pad"></span>{% endif %}{% endfor %}{% endfor %}
+                        </div>
+                    </div>
+                </div>
+                <div class="github-legend" aria-hidden="true">
+                    <span>{% if is_chinese_page %}少{% else %}Less{% endif %}</span>
+                    <span class="gh-day gh-l0"></span><span class="gh-day gh-l1"></span><span class="gh-day gh-l2"></span><span class="gh-day gh-l3"></span><span class="gh-day gh-l4"></span>
+                    <span>{% if is_chinese_page %}多{% else %}More{% endif %}</span>
+                </div>
+            </div>
+            {% endif %}
+            {% if github_repos %}
+            <div class="github-repos">
+                {% for repo in github_repos %}
+                <article class="github-card github-repo">
+                    <h4>
+                        <a href="{{ repo.html_url }}" target="_blank" rel="noopener noreferrer"><i class="far fa-folder" aria-hidden="true"></i> {{ repo.name }}</a>
+                        {% if repo.is_archived %}<span class="github-badge">{% if is_chinese_page %}已归档{% else %}Archived{% endif %}</span>{% endif %}
+                        {% if repo.is_fork %}<span class="github-badge">Fork</span>{% endif %}
+                    </h4>
+                    {% if repo.description %}<p class="github-repo-desc">{{ repo.description }}</p>{% endif %}
+                    {% if repo.topics %}
+                    <div class="github-topics">{% for topic in repo.topics|slice:":5" %}<span>{{ topic }}</span>{% endfor %}</div>
+                    {% endif %}
+                    <div class="github-repo-meta">
+                        {% if repo.language %}<span><i class="github-lang-dot" style="background: {{ repo.language_color }};" aria-hidden="true"></i>{{ repo.language }}</span>{% endif %}
+                        <span title="{% if is_chinese_page %}星标{% else %}Stars{% endif %}"><i class="far fa-star" aria-hidden="true"></i> {{ repo.stars }}</span>
+                        <span title="{% if is_chinese_page %}复刻{% else %}Forks{% endif %}"><i class="fas fa-code-branch" aria-hidden="true"></i> {{ repo.forks }}</span>
+                        {% if repo.pushed_at %}<span>{% if is_chinese_page %}更新于 {{ repo.pushed_at|date:"Y-m-d" }}{% else %}Updated {{ repo.pushed_at|date:"M j, Y" }}{% endif %}</span>{% endif %}
+                        {% if repo.homepage %}<a href="{{ repo.homepage }}" target="_blank" rel="noopener noreferrer"><i class="fas fa-link" aria-hidden="true"></i> {% if is_chinese_page %}主页{% else %}Website{% endif %}</a>{% endif %}
+                    </div>
+                    {% if repo.readme_html %}
+                    <div class="publication-actions github-repo-actions">
+                        <a href="{% url 'github_repo_detail' repo.pk %}" class="paper-link publication-action">
+                            [{% if is_chinese_page %}&#26597;&#30475;&#35814;&#24773;{% else %}{% trans "View Details" %}{% endif %}]
+                        </a>
+                    </div>
+                    {% endif %}
+                </article>
+                {% endfor %}
+            </div>
+            {% if github_page.paginator.num_pages > 1 %}
+            <div class="section-pagination">
+                {% for num in github_page.paginator.page_range %}
+                    {% if num == github_page.number %}
+                        <span class="page-btn active">{{ num }}</span>
+                    {% else %}
+                        <a class="page-btn" href="?{% if request.GET.urlencode %}{{ request.GET.urlencode }}&{% endif %}gh_page={{ num }}#github">{{ num }}</a>
+                    {% endif %}
+                {% endfor %}
+            </div>
+            {% endif %}
+            {% endif %}
+        </div>
+    </section>
+    {% endif %}
+
     <!-- Dynamic Sections -->
     {% if show_custom_sections %}
     {% for section in sections %}
