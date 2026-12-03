@@ -5,6 +5,9 @@ x-app: &app
   environment: &app-environment
     DEBUG: "${DEBUG:-True}"
     SECRET_KEY: "${SECRET_KEY:-django-insecure-docker-development-only}"
+    FIELD_ENCRYPTION_KEY: "${FIELD_ENCRYPTION_KEY:-}"
+    FIELD_ENCRYPTION_OLD_KEYS: "${FIELD_ENCRYPTION_OLD_KEYS:-}"
+    SECRET_KEY_FALLBACKS: "${SECRET_KEY_FALLBACKS:-}"
     ALLOWED_HOSTS: "${ALLOWED_HOSTS:-localhost,127.0.0.1,0.0.0.0}"
     CSRF_TRUSTED_ORIGINS: "${CSRF_TRUSTED_ORIGINS:-}"
     DATABASE_PATH: /data/db.sqlite3

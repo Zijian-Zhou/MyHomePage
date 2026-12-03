@@ -108,6 +108,27 @@ def _iter_media_files():
             yield path, path.relative_to(media_root).as_posix()
 
 
+def _encrypt_secrets(records):
+    """dumpdata exports decrypted values: put API keys / tokens back in their encrypted
+    form so backups never contain them in plain text (loaddata decrypts them again)."""
+    from django.apps import apps
+    from .crypto_fields import encrypt, encrypted_field_names
+    secret_fields = {}
+    for model in apps.get_models():
+        names = encrypted_field_names(model)
+        if names:
+            secret_fields[model._meta.label.lower()] = names  # label_lower keeps the app's case
+    for record in records:
+        names = secret_fields.get(str(record.get('model', '')).lower())
+        if not names:
+            continue
+        fields = record.get('fields', {})
+        for name in names:
+            if fields.get(name):
+                fields[name] = encrypt(fields[name])
+    return records
+
+
 def create_backup(kind=KIND_MANUAL, note=''):
     """Write a new backup archive and return its summary (see ``describe_backup``)."""
     root = backup_root()
@@ -116,8 +137,9 @@ def create_backup(kind=KIND_MANUAL, note=''):
 
     buffer = io.StringIO()
     call_command('dumpdata', use_natural_foreign_keys=True, exclude=DUMP_EXCLUDES, stdout=buffer, verbosity=0)
-    data_text = buffer.getvalue()
-    record_count = len(json.loads(data_text or '[]'))
+    records = _encrypt_secrets(json.loads(buffer.getvalue() or '[]'))
+    data_text = json.dumps(records, ensure_ascii=False, indent=1)
+    record_count = len(records)
 
     media_count = 0
     media_bytes = 0

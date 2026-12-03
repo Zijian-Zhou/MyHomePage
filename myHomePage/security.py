@@ -35,9 +35,12 @@ def _now():
 
 
 def _generate_keypair():
-    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=RSA_KEY_SIZE)
     public_key = private_key.public_key()
     return private_key, public_key
+
+
+RSA_KEY_SIZE = 2048
 
 
 def _get_rsa_keys():
@@ -47,7 +50,11 @@ def _get_rsa_keys():
     if priv_pem and pub_pem:
         private_key = serialization.load_pem_private_key(priv_pem, password=None)
         public_key = serialization.load_pem_public_key(pub_pem)
-        return private_key, public_key
+        # Only RSA-2048 keys are accepted; anything else falls back to generated keys.
+        if getattr(private_key, "key_size", None) == RSA_KEY_SIZE and getattr(public_key, "key_size", None) == RSA_KEY_SIZE:
+            return private_key, public_key
+        import logging
+        logging.getLogger(__name__).warning("Configured RSA keys are not %s-bit; using generated keys.", RSA_KEY_SIZE)
 
     # Rotating keys every 10 minutes (in-memory rotation)
     global _CURRENT_KEYS, _PREVIOUS_KEYS, _KEYS_ROTATE_AT

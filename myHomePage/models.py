@@ -9,7 +9,8 @@ from django.utils.html import escape
 from django.utils.safestring import mark_safe
 import markdown
 import hashlib
-import time
+import secrets
+from .crypto_fields import EncryptedTextField
 import re
 import json
 
@@ -75,11 +76,12 @@ class Profile(models.Model):
     
     # API credentials (per profile; edited next to each platform's ID in the admin)
     orcid_client_id = models.CharField(_('ORCID Client ID'), max_length=200, blank=True, default='')
-    orcid_client_secret = models.CharField(_('ORCID Client Secret'), max_length=255, blank=True, default='')
-    orcid_access_token = models.CharField(_('ORCID Access Token'), max_length=255, blank=True, default='')
+    # Secrets are encrypted at rest (crypto_fields.EncryptedTextField).
+    orcid_client_secret = EncryptedTextField(_('ORCID Client Secret'), blank=True, default='')
+    orcid_access_token = EncryptedTextField(_('ORCID Access Token'), blank=True, default='')
     orcid_authorized_at = models.DateTimeField(_('ORCID Authorized At'), null=True, blank=True)
-    github_token = models.CharField(_('GitHub Token'), max_length=255, blank=True, default='')
-    linkedin_token = models.CharField(_('LinkedIn Token'), max_length=1000, blank=True, default='')
+    github_token = EncryptedTextField(_('GitHub Token'), blank=True, default='')
+    linkedin_token = EncryptedTextField(_('LinkedIn Token'), blank=True, default='')
 
     # 自动同步设置
     auto_sync_orcid = models.BooleanField(default=False, help_text=_("Automatically sync publications from ORCID"))
@@ -351,14 +353,11 @@ class PublicationFile(models.Model):
 
     def save(self, *args, **kwargs):
         if not self.access_key:
-            raw = '{}:{}:{}:{}:{}'.format(
-                time.time(),
-                self.publication_id or '',
-                self.file.name if self.file else '',
-                self.url or '',
-                self.get_display_text(),
-            )
-            self.access_key = hashlib.sha256(raw.encode('utf-8')).hexdigest()
+            # 256 random bits from the OS CSPRNG (64 hex chars, same shape as before).
+            candidate = secrets.token_hex(32)
+            while PublicationFile.objects.filter(access_key=candidate).exists():
+                candidate = secrets.token_hex(32)
+            self.access_key = candidate
         super().save(*args, **kwargs)
 
 class Research(models.Model):
@@ -732,7 +731,7 @@ class AIConfig(models.Model):
     name = models.CharField(_('Name'), max_length=100, unique=True)
     provider = models.CharField(_('Provider'), max_length=100, choices=PROVIDER_CHOICES, blank=True, default=OPENAI_COMPATIBLE)
     base_url = models.URLField(_('Base URL'), max_length=500, blank=True, default='')
-    api_key = models.CharField(_('API Key'), max_length=500, blank=True, default='')
+    api_key = EncryptedTextField(_('API Key'), blank=True, default='')  # encrypted at rest
     model_name = models.CharField(_('Model'), max_length=200, blank=True, default='')
     config_json = models.TextField(_('Configuration JSON'), blank=True, default='')
     description = models.TextField(_('Description'), blank=True, default='')
@@ -1045,14 +1044,8 @@ class MediaFile(models.Model):
         return self.title
 
     def _build_access_key(self):
-        ts = str(int(time.time() * 1000))
-        h = hashlib.sha256()
-        h.update(ts.encode('utf-8'))
-        h.update(b'|')
-        h.update((self.file.name or '').encode('utf-8'))
-        h.update(b'|')
-        h.update(str(getattr(self.file, 'size', '') or '').encode('utf-8'))
-        return h.hexdigest()
+        # 256 random bits from the OS CSPRNG (64 hex chars, same shape as before).
+        return secrets.token_hex(32)
 
     def save(self, *args, **kwargs):
         if not self.access_key:

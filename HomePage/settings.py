@@ -77,6 +77,13 @@ MIDDLEWARE = [
 
 ROOT_URLCONF = 'HomePage.urls'
 
+# Encryption at rest for API keys / tokens (myHomePage/crypto_fields.py). Empty = derive
+# from SECRET_KEY. FIELD_ENCRYPTION_OLD_KEYS (comma separated) can still decrypt after a
+# rotation; SECRET_KEY_FALLBACKS are honoured too.
+FIELD_ENCRYPTION_KEY = os.getenv('FIELD_ENCRYPTION_KEY', '')
+FIELD_ENCRYPTION_OLD_KEYS = _get_env_list('FIELD_ENCRYPTION_OLD_KEYS', '')
+SECRET_KEY_FALLBACKS = _get_env_list('SECRET_KEY_FALLBACKS', '')
+
 # Anomaly / attack-traffic monitor (myHomePage/security_monitor.py) -> audit log "Anomaly".
 SECURITY_MONITOR_ENABLED = os.getenv('SECURITY_MONITOR_ENABLED', 'True').lower() in ('1', 'true', 'yes', 'on')
 SECURITY_FLOOD_PER_MINUTE = int(os.getenv('SECURITY_FLOOD_PER_MINUTE', '300'))

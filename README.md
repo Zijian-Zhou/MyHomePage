@@ -106,6 +106,7 @@ The application supports English and Simplified Chinese, Markdown content, ORCID
 - Database-backed sessions with a 30-minute lifetime and hourly expired-session cleanup.
 - Sessions remain valid across ordinary application restarts when the same database and secret key are retained.
 - Managed media files are public only when active; inactive files require an authenticated administrator.
+- Cryptography: admin login credentials are additionally encrypted in the browser with RSA-2048 (OAEP-SHA256, keys rotated every 10 minutes); passwords are stored as PBKDF2-SHA256 hashes; sessions are bound with an HMAC-SHA256 signature. API keys and tokens (AI providers, ORCID, GitHub, LinkedIn) are encrypted at rest with Fernet (AES-128-CBC + HMAC-SHA256) using a key derived by HKDF-SHA256 from `SECRET_KEY` or `FIELD_ENCRYPTION_KEY`; backups contain only the ciphertext. Keep the same key when moving a backup to another server, otherwise the tokens must be entered again. File access links use 256-bit random codes. No elliptic-curve cryptography is used.
 - Publication downloads use non-sequential access keys instead of database IDs.
 - Replaced/deleted uploaded media, profile images, publication images, and publication files are removed from storage.
 - User-authored Markdown is HTML-escaped before rendering.
@@ -575,6 +576,7 @@ MyHomePage 是一个面向研究人员、学生、实验室和专业人士的自
 - 登录会话存储在数据库中，有效期 30 分钟，并每小时清理过期会话。
 - 在数据库和密钥保持不变时，普通服务重启不会使有效会话立即失效。
 - 媒体文件只有在激活时才允许公开访问；未激活文件仅管理员登录后可访问。
+- 加密：后台登录的账号密码在浏览器端额外用 RSA-2048（OAEP-SHA256，密钥每 10 分钟轮换）加密；密码以 PBKDF2-SHA256 哈希存储；会话用 HMAC-SHA256 签名绑定。API 密钥和令牌（AI 服务、ORCID、GitHub、LinkedIn）在数据库中用 Fernet（AES-128-CBC + HMAC-SHA256）加密存储，密钥由 `SECRET_KEY` 或 `FIELD_ENCRYPTION_KEY` 经 HKDF-SHA256 派生；备份中也只有密文。把备份迁移到其他服务器时需保持同一个密钥，否则需要重新填写令牌。文件访问链接使用 256 位随机码。项目中没有使用椭圆曲线加密。
 - 论文下载链接使用非连续访问键，不直接暴露数据库 ID。
 - 替换或删除媒体文件、头像、论文图片和论文附件时，会同步删除存储中的实际文件。
 - 用户维护的 Markdown 在渲染前会转义原始 HTML。

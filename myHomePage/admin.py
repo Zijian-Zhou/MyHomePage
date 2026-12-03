@@ -1454,7 +1454,48 @@ class _SecretField(forms.CharField):
         return bool((data or '').strip()) and (data or '').strip() != (initial or '')
 
 
-class ProfileAdminForm(forms.ModelForm):
+class _SecretFieldsMixin:
+    """Form fields listed in SECRET_FIELDS never render their stored value: blank keeps
+    it, the "Clear" checkbox empties it. (Values are encrypted at rest by the model.)"""
+
+    SECRET_FIELDS = ()
+
+    def _apply_secret_widgets(self):
+        zh = _is_zh_mode()
+        for name in self.SECRET_FIELDS:
+            if name not in self.fields:
+                continue
+            old = self.fields[name]
+            saved = bool(getattr(self.instance, name, ''))
+            placeholder = ('已保存，留空则保持不变' if zh else 'Saved - leave blank to keep') if saved else ''
+            self.fields[name] = _SecretField(
+                required=False,
+                max_length=None,
+                label=old.label,
+                help_text=old.help_text,
+                widget=_SecretInput(saved=saved, clear_label='清除' if zh else 'Clear', attrs={
+                    'autocomplete': 'new-password', 'class': 'vTextField', 'placeholder': placeholder,
+                }),
+            )
+
+    def _resolve_secrets(self, data):
+        changed = {}
+        for name in self.SECRET_FIELDS:
+            if name not in self.fields:
+                continue
+            saved = getattr(self.instance, name, '') or ''
+            typed = (data.get(name) or '').strip()
+            if self.data.get(self.add_prefix(name) + '__clear'):
+                data[name] = ''
+            elif typed:
+                data[name] = typed
+            else:
+                data[name] = saved
+            changed[name] = data[name] != saved
+        return changed
+
+
+class ProfileAdminForm(_SecretFieldsMixin, forms.ModelForm):
     SECRET_FIELDS = ('orcid_client_secret', 'orcid_access_token', 'github_token', 'linkedin_token')
 
     class Meta:
@@ -1502,37 +1543,13 @@ class ProfileAdminForm(forms.ModelForm):
                 self.fields[name].label = zh_label if zh else en
                 if name in helps:
                     self.fields[name].help_text = helps[name][1] if zh else helps[name][0]
-        for name in self.SECRET_FIELDS:
-            if name not in self.fields:
-                continue
-            old = self.fields[name]
-            saved = bool(getattr(self.instance, name, ''))
-            placeholder = ('已保存，留空则保持不变' if zh else 'Saved - leave blank to keep') if saved else ''
-            self.fields[name] = _SecretField(
-                required=False,
-                max_length=old.max_length,
-                label=old.label,
-                help_text=old.help_text,
-                widget=_SecretInput(saved=saved, clear_label='清除' if zh else 'Clear', attrs={
-                    'autocomplete': 'new-password', 'class': 'vTextField', 'placeholder': placeholder,
-                }),
-            )
+        self._apply_secret_widgets()
 
     def clean(self):
         data = super().clean()
-        for name in self.SECRET_FIELDS:
-            if name not in self.fields:
-                continue
-            saved = getattr(self.instance, name, '') or ''
-            typed = (data.get(name) or '').strip()
-            if self.data.get(self.add_prefix(name) + '__clear'):
-                data[name] = ''
-            elif typed:
-                data[name] = typed
-            else:
-                data[name] = saved
-            if name == 'orcid_access_token' and data[name] != saved:
-                self.instance.orcid_authorized_at = timezone.now() if data[name] else None
+        changed = self._resolve_secrets(data)
+        if changed.get('orcid_access_token'):
+            self.instance.orcid_authorized_at = timezone.now() if data.get('orcid_access_token') else None
         return data
 
 
@@ -2816,10 +2833,21 @@ class SystemConfigAdmin(admin.ModelAdmin):
         return super().changeform_view(request, object_id, form_url, extra_context)
 
 
-class AIConfigAdminForm(forms.ModelForm):
+class AIConfigAdminForm(_SecretFieldsMixin, forms.ModelForm):
+    SECRET_FIELDS = ('api_key',)
+
     class Meta:
         model = AIConfig
         fields = '__all__'
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._apply_secret_widgets()
+
+    def clean(self):
+        data = super().clean()
+        self._resolve_secrets(data)
+        return data
 
     def clean_config_json(self):
         return _validate_ai_config_json(self.cleaned_data.get('config_json', ''))
