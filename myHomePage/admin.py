@@ -1300,7 +1300,10 @@ class CustomAdminSite(AdminSite):
         request.current_app = self.name
         return TemplateResponse(request, self.index_template or 'admin/index.html', context)
 
-    def get_app_list(self, request):
+    def get_app_list(self, request, app_label=None):
+        # Django >= 4.1 calls get_app_list(request, app_label) from app_index (the page of
+        # one app, e.g. /admin/myHomePage/); without this parameter that page raised
+        # "get_app_list() takes 2 positional arguments but 3 were given".
         model_name_map = {
             'profile': _('Profiles'),
             'publication': _('Publications'),
@@ -1314,7 +1317,7 @@ class CustomAdminSite(AdminSite):
             'auditlog': '日志审计' if _is_zh_mode() else 'Audit Logs',
         }
 
-        app_list = super().get_app_list(request)
+        app_list = super().get_app_list(request, app_label)
         for app in app_list:
             if app.get('app_label') == 'myHomePage':
                 app['name'] = _('Homepage Content')
