@@ -384,3 +384,55 @@
   opacity: 0.5;
   cursor: not-allowed;
 }
+
+/* Background backup / restore in progress, or the last one failed. */
+.backup-running,
+.backup-failed {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: 0 0 16px;
+    padding: 12px 16px;
+    border-radius: 10px;
+    border: 1px solid var(--hairline-color);
+}
+
+.backup-running {
+    background: var(--selected-bg);
+    color: var(--body-fg);
+}
+
+.backup-running-hint {
+    margin-top: 2px;
+    color: var(--body-quiet-color);
+    font-size: 12px;
+}
+
+.backup-failed {
+    background: rgba(214, 69, 69, 0.1);
+    border-color: rgba(214, 69, 69, 0.35);
+    color: var(--body-fg);
+}
+
+.backup-failed i {
+    color: var(--delete-button-bg);
+}
+
+.backup-spinner {
+    flex: 0 0 auto;
+    width: 18px;
+    height: 18px;
+    border: 2px solid var(--hairline-color);
+    border-top-color: var(--primary);
+    border-radius: 50%;
+    animation: backup-spin 0.8s linear infinite;
+}
+
+@keyframes backup-spin {
+    to { transform: rotate(360deg); }
+}
+
+#container .system-backup button[disabled] {
+    opacity: 0.5;
+    cursor: not-allowed;
+}

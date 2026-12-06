@@ -3,7 +3,7 @@
 
 {% block extrastyle %}
 {{ block.super }}
-<link rel="stylesheet" href="{% static 'css/admin/system_backup.css' %}?v={{ app_version }}.4">
+<link rel="stylesheet" href="{% static 'css/admin/system_backup.css' %}?v={{ app_version }}.5">
 {% endblock %}
 
 {% block content %}
@@ -20,6 +20,15 @@
 
   <div class="backup-warning" role="note">{{ labels.warning }}</div>
 
+  {% if operation_running %}
+  <div class="backup-running" role="status" data-backup-running data-status-url="{{ status_url }}">
+    <span class="backup-spinner" aria-hidden="true"></span>
+    <div><strong>{{ operation_text }}</strong><div class="backup-running-hint">{{ labels.running_hint }}</div></div>
+  </div>
+  {% elif operation_failure %}
+  <div class="backup-failed" role="alert"><i class="fas fa-circle-exclamation" aria-hidden="true"></i> {{ operation_failure }}</div>
+  {% endif %}
+
   <div class="backup-panels">
     <section class="backup-card">
       <h2>{{ labels.create_title }}</h2>
@@ -30,7 +39,7 @@
           <span>{{ labels.note }}</span>
           <input type="text" name="note" maxlength="500" placeholder="{{ labels.note_placeholder }}">
         </label>
-        <button type="submit" class="button backup-primary">{{ labels.create }}</button>
+        <button type="submit" class="button backup-primary"{% if operation_running %} disabled{% endif %}>{{ labels.create }}</button>
       </form>
     </section>
 
@@ -103,14 +112,14 @@
                 {% if not item.error %}
                 <form method="post" action="{% url 'admin:system-backup-restore' item.name %}" data-backup-confirm="restore" data-backup-name="{{ item.name }}" data-backup-busy>
                   {% csrf_token %}
-                  <button type="submit" class="backup-action-btn backup-restore">
+                  <button type="submit" class="backup-action-btn backup-restore"{% if operation_running %} disabled{% endif %}>
                     <i class="fas fa-rotate-left" aria-hidden="true"></i><span>{{ labels.restore }}</span>
                   </button>
                 </form>
                 {% endif %}
                 <form method="post" action="{% url 'admin:system-backup-delete' item.name %}" data-backup-confirm="delete" data-backup-name="{{ item.name }}">
                   {% csrf_token %}
-                  <button type="submit" class="backup-action-btn backup-delete">
+                  <button type="submit" class="backup-action-btn backup-delete"{% if operation_running %} disabled{% endif %}>
                     <i class="fas fa-trash-can" aria-hidden="true"></i><span>{{ labels.delete }}</span>
                   </button>
                 </form>
@@ -127,5 +136,5 @@
   </section>
 
 </div>
-<script src="{% static 'js/admin/system_backup.js' %}?v={{ app_version }}.4"></script>
+<script src="{% static 'js/admin/system_backup.js' %}?v={{ app_version }}.5"></script>
 {% endblock %}

@@ -411,6 +411,7 @@ class CustomAdminSite(AdminSite):
             path('markdown-preview/', self.admin_view(self.markdown_preview), name='markdown-preview'),
             path('system-backup/', self.admin_view(self.system_backup), name='system-backup'),
             path('system-backup/<str:name>/download/', self.admin_view(self.system_backup_download), name='system-backup-download'),
+            path('system-backup/status/', self.admin_view(self.system_backup_status), name='system-backup-status'),
             path('system-backup/<str:name>/restore/', self.admin_view(self.system_backup_restore), name='system-backup-restore'),
             path('system-backup/<str:name>/delete/', self.admin_view(self.system_backup_delete), name='system-backup-delete'),
         ]
@@ -477,7 +478,18 @@ class CustomAdminSite(AdminSite):
                     'corrupt_archive': '压缩包已损坏（校验失败）。',
                     'newer_schema': '该备份来自更新的版本（v{version}），包含当前系统没有的数据库迁移：{migrations}。请先升级系统再恢复。',
                     'disk_full': '磁盘空间不足，无法完成恢复。',
+                    'busy': '已有一个备份或恢复任务正在进行，请等它完成后再试。',
                 },
+                'queued_create': '已开始创建备份，在后台进行，完成后会显示在下方列表中。',
+                'queued_restore': '已开始从“{name}”恢复，在后台进行。恢复完成后所有人需要重新登录。',
+                'running_create': '正在后台创建备份…',
+                'running_restore': '正在后台从“{name}”恢复…（完成后需要重新登录）',
+                'running_hint': '可以离开此页面，任务不受影响。本页会自动刷新。',
+                'result_failed': '上次的{action}失败：{error}',
+                'action_create': '备份',
+                'action_restore': '恢复',
+                'worker_down': '无法提交后台任务：请确认 worker 和 broker 容器正在运行。（{error}）',
+                'blocked_while_running': '备份或恢复正在进行，暂时不能删除备份。',
             }
         return {
             'title': 'System Backup',
@@ -535,8 +547,45 @@ class CustomAdminSite(AdminSite):
                 'corrupt_archive': 'The archive is corrupted (CRC check failed).',
                 'newer_schema': 'This backup comes from a newer version (v{version}) with database migrations this installation does not have: {migrations}. Upgrade first, then restore.',
                 'disk_full': 'Not enough free disk space to restore.',
+                'busy': 'Another backup or restore is already running; try again when it has finished.',
             },
+            'queued_create': 'The backup was started in the background; it will appear in the list below when it is ready.',
+            'queued_restore': 'Restoring from "{name}" was started in the background. Everyone has to sign in again afterwards.',
+            'running_create': 'Creating a backup in the background...',
+            'running_restore': 'Restoring from "{name}" in the background... (sign in again when it is done)',
+            'running_hint': 'You can leave this page; the task keeps running. This page refreshes by itself.',
+            'result_failed': 'The last {action} failed: {error}',
+            'action_create': 'backup',
+            'action_restore': 'restore',
+            'worker_down': 'Could not queue the background task: check that the worker and broker containers are running. ({error})',
+            'blocked_while_running': 'A backup or restore is running; backups cannot be deleted right now.',
         }
+
+    def _queue_backup_operation(self, request, labels, action, name='', note=''):
+        """Take the operation lock and hand the work to the worker. Returns True when queued."""
+        from . import backup as backup_service
+        from .tasks import backup_operation_task
+        username = request.user.get_username()
+        try:
+            backup_service.start_operation(action, name=name, user=username)
+        except backup_service.BackupError as exc:
+            messages.error(request, labels['failed'].format(error=self._backup_error_text(labels, exc)))
+            return False
+        try:
+            backup_operation_task.delay(action, name=name, note=note, username=username)
+        except Exception as exc:  # broker unreachable
+            backup_service.finish_operation({'action': action, 'name': name, 'user': username,
+                                             'status': 'failure', 'error': str(exc)[:300]})
+            messages.error(request, labels['worker_down'].format(error=exc))
+            return False
+        return True
+
+    def system_backup_status(self, request):
+        """Polled by the backup page while an operation runs."""
+        from . import backup as backup_service
+        self._require_superuser(request)
+        operation = backup_service.current_operation()
+        return JsonResponse({'running': bool(operation), 'action': (operation or {}).get('action', '')})
 
     def _backup_error_text(self, labels, exc):
         template = labels['errors'].get(exc.code, exc.code)
@@ -566,10 +615,10 @@ class CustomAdminSite(AdminSite):
             action = request.POST.get('action')
             try:
                 if action == 'create':
-                    info = backup_service.create_backup(note=request.POST.get('note', ''))
-                    messages.success(request, labels['created'].format(name=info['name']))
-                    audit.record('backup_create', object_repr=info['name'],
-                                 message=request.POST.get('note', '')[:500])
+                    # Runs in the Celery worker: a backup can take long and must never
+                    # tie up (or bring down) the web process.
+                    if self._queue_backup_operation(request, labels, 'create', note=request.POST.get('note', '')):
+                        messages.success(request, labels['queued_create'])
                 elif action == 'import':
                     uploaded = request.FILES.get('backup_file')
                     if not uploaded:
@@ -611,11 +660,31 @@ class CustomAdminSite(AdminSite):
                 'error': self._backup_error_text(labels, item['error']) if item['error'] else '',
             })
 
+        operation = backup_service.current_operation()
+        running_text = ''
+        if operation:
+            running_text = (labels['running_restore'].format(name=operation.get('name', ''))
+                            if operation.get('action') == 'restore' else labels['running_create'])
+        # Failures of the last background operation (successes show up in the list itself).
+        failure_text = ''
+        result = backup_service.last_result()
+        if not operation and result and result.get('status') == 'failure':
+            if result.get('code'):
+                error = self._backup_error_text(labels, backup_service.BackupError(result['code'], **(result.get('params') or {})))
+            else:
+                error = result.get('error') or '?'
+            failure_text = labels['result_failed'].format(
+                action=labels['action_restore'] if result.get('action') == 'restore' else labels['action_create'],
+                error=error)
         context = {
             **self.each_context(request),
             'title': labels['title'],
             'labels': labels,
             'backups': backups,
+            'operation_running': bool(operation),
+            'operation_text': running_text,
+            'operation_failure': failure_text,
+            'status_url': reverse('admin:system-backup-status'),
             'backup_root': str(backup_service.backup_root()),
             'js_labels': {
                 'confirm_restore': labels['confirm_restore'],
@@ -641,6 +710,14 @@ class CustomAdminSite(AdminSite):
 
     def system_backup_delete(self, request, name):
         from . import backup as backup_service
+        if request.method == 'POST' and backup_service.current_operation():
+            self._require_superuser(request)
+            messages.error(request, self._backup_labels()['blocked_while_running'])
+            return redirect('admin:system-backup')
+        return self._system_backup_delete(request, name)
+
+    def _system_backup_delete(self, request, name):
+        from . import backup as backup_service
 
         self._require_superuser(request)
         if request.method != 'POST':
@@ -661,37 +738,21 @@ class CustomAdminSite(AdminSite):
 
     def system_backup_restore(self, request, name):
         from . import backup as backup_service
-        from django.contrib.auth import logout
 
         self._require_superuser(request)
         if request.method != 'POST':
             return redirect('admin:system-backup')
         labels = self._backup_labels()
-        actor = request.user.get_username()
         try:
-            result = backup_service.restore_backup(name)
+            backup_service.resolve_backup(name)
         except backup_service.BackupError as exc:
-            error = self._backup_error_text(labels, exc)
-            messages.error(request, labels['failed'].format(error=error))
-            audit.record('backup_restore', status='failure', object_repr=name, message=error)
+            messages.error(request, labels['failed'].format(error=self._backup_error_text(labels, exc)))
             return redirect('admin:system-backup')
-        except Exception as exc:
-            logger.exception('Restoring backup %s failed.', name)
-            messages.error(request, labels['failed'].format(error=exc))
-            audit.record('backup_restore', status='failure', object_repr=name, message=str(exc))
-            return redirect('admin:system-backup')
-
-        # Written after the restore so it lands in the restored database. The acting
-        # user may not exist there any more, so keep only the username.
-        audit.record('backup_restore', user=False, username=actor, object_repr=name,
-                     message='Safety backup of the previous state: {}'.format(result['safety_backup']['name']))
-
-        # The sessions table was flushed and the user table replaced: end this session
-        # cleanly (a new empty session is created) and send the user to the login page.
-        logout(request)
-        messages.success(request, labels['restored'].format(
-            name=result['restored']['name'], safety=result['safety_backup']['name']))
-        return redirect('{}?next={}'.format(reverse('admin:login'), reverse('admin:system-backup')))
+        # Runs in the Celery worker (see tasks.backup_operation_task). When it finishes the
+        # sessions are gone, so the page's next refresh lands on the login page.
+        if self._queue_backup_operation(request, labels, 'restore', name=name):
+            messages.success(request, labels['queued_restore'].format(name=name))
+        return redirect('admin:system-backup')
 
     def has_permission(self, request):
         return is_staff_user(request.user)

@@ -154,4 +154,25 @@
       }
     });
   });
+
+  // While a backup / restore runs in the worker: poll its status and reload when it ends.
+  // After a restore the session is gone; the reload then lands on the login page.
+  var running = document.querySelector("[data-backup-running]");
+  if (running) {
+    var url = running.getAttribute("data-status-url");
+    var timer = window.setInterval(function () {
+      fetch(url, { credentials: "same-origin", headers: { "Accept": "application/json" } })
+        .then(function (response) {
+          if (!response.ok || response.redirected) throw new Error("reload");
+          return response.json();
+        })
+        .then(function (data) {
+          if (!data.running) throw new Error("reload");
+        })
+        .catch(function () {
+          window.clearInterval(timer);
+          window.location.reload();
+        });
+    }, 4000);
+  }
 })();

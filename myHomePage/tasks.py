@@ -71,3 +71,44 @@ def clear_expired_sessions_task():
     # Hourly housekeeping also enforces the audit-log retention period.
     audit.prune()
     return deleted
+
+
+@shared_task
+def backup_operation_task(action, name='', note='', username=''):
+    """Create or restore a backup in the worker (the web request only queues it).
+
+    The lock was taken by the view (backup.start_operation); the outcome is stored with
+    backup.finish_operation for the backup page and recorded in the audit log.
+    """
+    from django.contrib.auth import get_user_model
+    from . import backup
+
+    def actor():
+        return get_user_model().objects.filter(username=username).first() or False
+
+    result = {'action': action, 'name': name, 'user': username}
+    try:
+        if action == 'create':
+            info = backup.create_backup(note=note)
+            result.update(status='success', name=info['name'])
+            audit.record('backup_create', request=False, user=actor(), username=username,
+                         object_repr=info['name'], message=(note or '')[:500])
+        elif action == 'restore':
+            restored = backup.restore_backup(name)
+            result.update(status='success', safety=restored['safety_backup']['name'])
+            # Written after the restore, so it lands in the restored database.
+            audit.record('backup_restore', request=False, user=actor(), username=username, object_repr=name,
+                         message='Safety backup of the previous state: {}'.format(restored['safety_backup']['name']))
+        else:
+            raise ValueError('Unknown backup action: {}'.format(action))
+    except backup.BackupError as exc:
+        result.update(status='failure', code=exc.code, params={k: str(v) for k, v in exc.params.items()})
+        audit.record('backup_restore' if action == 'restore' else 'backup_create', status='failure',
+                     request=False, user=actor(), username=username, object_repr=name, message=exc.code)
+    except Exception as exc:
+        result.update(status='failure', error=str(exc)[:500])
+        audit.record('backup_restore' if action == 'restore' else 'backup_create', status='failure',
+                     request=False, user=actor(), username=username, object_repr=name, message=str(exc)[:500])
+    finally:
+        backup.finish_operation(result)
+    return result

@@ -359,12 +359,13 @@ Both browser-side and server-side validation reject malformed footer and AI conf
 Superusers can open **System Backup** from the administration index. A backup is a `.zip` archive that contains:
 
 - `manifest.json`: format marker, app version, creation time, record/file counts, and the applied migrations;
-- `data.json`: every database record (content, configuration, users and groups, AI providers, admin log, audit log, resource-monitor history), exported with natural foreign keys. Sessions, content types and permissions are not included; content types and permissions are recreated automatically. On restore the audit log and resource-monitor history are merged with the current ones (nothing recorded since the backup is lost);
+- `data.json`: every database record (content, configuration, users and groups, AI providers, admin log), exported with natural foreign keys; API keys and tokens stay encrypted. Sessions, content types and permissions are not included; content types and permissions are recreated automatically;
+- `history.jsonl`: the audit log and the resource-monitor history, one record per line. On restore they are merged with the current history in batches (nothing recorded since the backup is lost, nothing is duplicated);
 - `media/`: every uploaded file.
 
 Available actions:
 
-- **Create**: writes a new archive, with an optional note.
+- **Create**: writes a new archive, with an optional note. Creating and restoring run in the background worker (Celery), never inside the web request: the page shows the progress and refreshes by itself, and only one backup/restore runs at a time. The `worker` and `broker` containers must be running.
 - **Import**: uploads an external archive; it is validated (format, safe paths, CRC) and added to the list.
 - **Download / Delete**: manage the stored archives.
 - **Restore**: replaces the whole database and media directory with the archive contents. An automatic `myhomepage-pre-restore-*.zip` backup of the current state is written first. The database is replaced in one transaction, and media files are rolled back if loading fails. Archives from a newer schema (unknown migrations) are refused. Everyone is signed out afterwards and must sign in with an account stored in the backup.
@@ -793,12 +794,13 @@ python manage.py runserver
 超级管理员可在后台首页进入 **系统备份**。备份文件是一个 `.zip` 压缩包，包含：
 
 - `manifest.json`：格式标识、系统版本、创建时间、记录数和文件数，以及已应用的数据库迁移；
-- `data.json`：全部数据库记录（内容、配置、用户和用户组、AI 配置、后台操作日志、审计日志、资源监控历史），使用自然外键导出。不包含会话、ContentType 和权限，其中 ContentType 和权限会自动重建。恢复时审计日志和资源监控历史与当前记录合并，备份之后新增的记录不会丢失；
+- `data.json`：全部数据库记录（内容、配置、用户和用户组、AI 配置、后台操作日志），使用自然外键导出，API 密钥和令牌保持加密。不包含会话、ContentType 和权限，其中 ContentType 和权限会自动重建；
+- `history.jsonl`：审计日志和资源监控历史，每行一条记录。恢复时与当前历史分批合并，备份之后新增的记录不会丢失，也不会重复；
 - `media/`：全部上传文件。
 
 支持的操作：
 
-- **新建备份**：生成新的备份文件，可填写备注。
+- **新建备份**：生成新的备份文件，可填写备注。新建和恢复都在后台 worker（Celery）中执行，不占用网页请求：页面会显示进度并自动刷新，同一时间只允许一个备份或恢复任务。需要 `worker` 和 `broker` 容器正常运行。
 - **导入外部备份**：上传外部备份文件，校验格式、路径安全和 CRC 后加入列表。
 - **下载 / 删除**：管理已有备份文件。
 - **恢复**：用备份内容整体替换当前数据库和 media 目录。恢复前会自动生成当前状态的 `myhomepage-pre-restore-*.zip` 备份。数据库在单个事务中替换，加载失败时 media 文件也会回滚。来自更新版本（包含未知迁移）的备份会被拒绝。恢复后所有用户都会退出登录，需要使用备份中的账号重新登录。
