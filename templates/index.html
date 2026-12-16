@@ -1,5 +1,6 @@
 {% extends 'base.html' %}
 {% load i18n %}
+{% load media_tags %}
 {% load static %}
 
 {% block extra_css %}
@@ -19,7 +20,7 @@
                 <div class="about-left">
                     <div class="profile-photo">
                         {% if profile.profile_image %}
-                            <img src="{{ profile.profile_image.url }}" alt="{{ profile.get_html_title }}" class="img-fluid rounded">
+                            {% thumbnail profile.profile_image 400 as t %}<img src="{{ t.url }}" data-full="{{ t.full_url }}" alt="{{ profile.get_html_title }}" class="img-fluid rounded"{% if t.width %} width="{{ t.width }}" height="{{ t.height }}"{% endif %} fetchpriority="high" decoding="async">
                         {% else %}
                             <i class="fas fa-user"></i>
                         {% endif %}
@@ -68,7 +69,8 @@
                     </div>
                     {% if news.image %}
                     <div class="news-image">
-                        <img src="{{ news.image.url }}" alt="{{ news.title }}">
+                        {% if news.stretch_image %}{% thumbnail news.image 400 300 as t %}{% else %}{% thumbnail news.image 400 as t %}{% endif %}
+                        <span class="card-img-frame{% if not news.stretch_image %} card-img-frame--natural{% endif %}{% if t.is_png %} zoom-frame--flat{% endif %}"><img src="{{ t.url }}" data-full="{{ t.full_url }}" alt="{{ news.title }}"{% if t.width %} width="{{ t.width }}" height="{{ t.height }}"{% endif %} loading="lazy" decoding="async"></span>
                     </div>
                     {% endif %}
                 </div>
@@ -139,7 +141,8 @@
                     </div>
                     {% if pub.image %}
                     <div class="publication-image">
-                        <img src="{{ pub.image.url }}" alt="{{ pub.title }}">
+                        {% if pub.stretch_image %}{% thumbnail pub.image 400 300 as t %}{% else %}{% thumbnail pub.image 400 as t %}{% endif %}
+                        <span class="card-img-frame{% if not pub.stretch_image %} card-img-frame--natural{% endif %}{% if t.is_png %} zoom-frame--flat{% endif %}"><img src="{{ t.url }}" data-full="{{ t.full_url }}" alt="{{ pub.title }}"{% if t.width %} width="{{ t.width }}" height="{{ t.height }}"{% endif %} loading="lazy" decoding="async"></span>
                     </div>
                     {% endif %}
                 </div>
@@ -189,7 +192,8 @@
                     </div>
                     {% if research.image %}
                     <div class="research-image">
-                        <img src="{{ research.image.url }}" alt="{{ research.title }}">
+                        {% if research.stretch_image %}{% thumbnail research.image 400 300 as t %}{% else %}{% thumbnail research.image 400 as t %}{% endif %}
+                        <span class="card-img-frame{% if not research.stretch_image %} card-img-frame--natural{% endif %}{% if t.is_png %} zoom-frame--flat{% endif %}"><img src="{{ t.url }}" data-full="{{ t.full_url }}" alt="{{ research.title }}"{% if t.width %} width="{{ t.width }}" height="{{ t.height }}"{% endif %} loading="lazy" decoding="async"></span>
                     </div>
                     {% endif %}
                 </div>

@@ -894,3 +894,116 @@ body.image-viewer-open {
 .github-readme .readme-plain {
     white-space: pre-wrap;
 }
+
+/* ---------- Card images: fixed image area, picture fills it ----------
+   Every card image area has the default size: --card-image-width wide, 4:3
+   (200x150 on desktop). The picture is scaled with its proportions kept until it
+   covers the whole area; what sticks out is cropped around the centre (the server
+   already sends a centre-cropped 4:3 thumbnail, so nothing is cut twice). */
+.news-item .news-image,
+.publication-item .publication-image,
+.research-item .research-image {
+    flex: 0 0 var(--card-image-width);
+    width: var(--card-image-width);
+    max-width: var(--card-image-width);
+    height: auto;
+    align-self: flex-start;
+    display: block;
+    overflow: visible;
+    border-radius: 0;
+    box-shadow: none;
+    background: none;
+}
+
+.news-item .news-image:hover,
+.publication-item .publication-image:hover,
+.research-item .research-image:hover {
+    transform: none;
+    box-shadow: none;
+}
+
+.card-img-frame {
+    display: block;
+    width: 100%;
+    aspect-ratio: 4 / 3;
+    height: auto;
+    overflow: hidden;
+    border-radius: 6px;
+    box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+    line-height: 0;
+    transition: transform 0.3s ease, box-shadow 0.3s ease;
+}
+
+.card-img-frame:hover {
+    transform: scale(1.05);
+    box-shadow: 0 6px 12px rgba(0, 0, 0, 0.15);
+}
+
+.card-img-frame.zoom-frame--flat,
+.card-img-frame.zoom-frame--flat:hover {
+    box-shadow: none;
+}
+
+.news-item .news-image .card-img-frame img,
+.publication-item .publication-image .card-img-frame img,
+.research-item .research-image .card-img-frame img {
+    display: block;
+    width: 100%;
+    max-width: none;
+    height: 100%;
+    margin: 0;
+    border-radius: 0;
+    object-fit: cover;
+    object-position: center;
+}
+
+/* "Stretch Image" off: the whole picture at the card width, its own height
+   (the original display). */
+.card-img-frame.card-img-frame--natural {
+    aspect-ratio: auto;
+}
+
+.news-item .news-image .card-img-frame--natural img,
+.publication-item .publication-image .card-img-frame--natural img,
+.research-item .research-image .card-img-frame--natural img {
+    height: auto;
+    object-fit: contain;
+}
+
+@media (max-width: 768px) {
+    .news-item .news-image,
+    .publication-item .publication-image,
+    .research-item .research-image {
+        flex: 0 0 auto;
+        width: min(300px, 100%);
+        max-width: 100%;
+        align-self: center;
+    }
+}
+
+/* Embedded media in Markdown content never overflows its card. */
+:is(.bio, .content, .section-content, .description, .news-detail-content) :is(video, audio, iframe) {
+    max-width: 100%;
+}
+
+:is(.bio, .content, .section-content, .description, .news-detail-content) video {
+    height: auto;
+    border-radius: 8px;
+    background: #000;
+}
+
+:is(.bio, .content, .section-content, .description, .news-detail-content) audio {
+    width: 100%;
+}
+
+/* Detail pages: embedded video, iframes and other players sit in the centre. */
+:is(.news-detail-content, .section-item-detail .section-content) :is(video, iframe, embed, object) {
+    display: block;
+    max-width: 100%;
+    margin: 1rem auto;
+}
+
+:is(.news-detail-content, .section-item-detail .section-content) audio {
+    display: block;
+    margin: 1rem auto;
+}

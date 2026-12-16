@@ -244,7 +244,8 @@ function setupSectionImages() {
     // PNGs are usually transparent logos: a drop shadow around their box looks odd.
     function isPng(img) {
         try {
-            return /\.png$/i.test(new URL(img.currentSrc || img.src, window.location.href).pathname);
+            // Thumbnails are WebP: judge by the original (data-full) when there is one.
+            return /\.png$/i.test(new URL(img.dataset.full || img.currentSrc || img.src, window.location.href).pathname);
         } catch (err) {
             return false;
         }
@@ -311,7 +312,7 @@ function setupSectionImages() {
         if (!viewer) buildViewer();
         lastFocus = document.activeElement;
         const big = viewer.querySelector('.image-viewer-img');
-        big.src = img.currentSrc || img.src;
+        big.src = img.dataset.full || img.currentSrc || img.src;  // the original, not the thumbnail
         big.alt = img.alt || '';
         viewer.querySelector('.image-viewer-caption').textContent = img.alt || '';
         viewer.setAttribute('aria-hidden', 'false');

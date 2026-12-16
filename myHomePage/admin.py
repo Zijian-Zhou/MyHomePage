@@ -6,7 +6,7 @@ from django.core.exceptions import PermissionDenied
 from django.contrib import messages
 from django.utils.translation import gettext_lazy as _
 from django.utils.translation import get_language
-from django.utils.html import escape, format_html
+from django.utils.html import escape, format_html, format_html_join
 from django.urls import reverse
 from django.utils import timezone
 from datetime import timedelta, datetime
@@ -33,6 +33,8 @@ import os
 import platform
 import shutil
 import markdown
+from .markdown_render import render_markdown
+from .partial_save import ChangedFieldsOnlyMixin
 from django.db.models import Sum
 from contextlib import contextmanager
 from django.shortcuts import redirect
@@ -98,6 +100,7 @@ def _category_label_map():
             'footer_items': '页脚显示项',
             'resource_log_retention_hours': '\u8d44\u6e90\u76d1\u63a7\u65e5\u5fd7\u4fdd\u7559\u65f6\u957f',
             'audit_log_retention_days': '审计日志保留天数',
+            'iframe_allowed_hosts': 'iframe 允许的域名',
         }
     return {
         'enable_chinese': _('Enable Chinese'),
@@ -109,6 +112,7 @@ def _category_label_map():
         'footer_items': _('Footer Items'),
         'resource_log_retention_hours': _('Resource Log Retention Hours'),
         'audit_log_retention_days': _('Audit Log Retention Days'),
+        'iframe_allowed_hosts': _('Iframe Allowed Hosts'),
     }
 
 
@@ -265,6 +269,11 @@ def _apply_zh_field_labels(form, label_map):
     for field_name, label in label_map.items():
         if field_name in form.base_fields:
             form.base_fields[field_name].label = label
+    if 'stretch_image' in form.base_fields:
+        form.base_fields['stretch_image'].help_text = (
+            '首页卡片：开启时图片按比例填满固定的 4:3 图片区域（超出部分居中裁掉）；'
+            '关闭时按卡片宽度完整显示整张图片。'
+        )
     return form
 
 
@@ -365,6 +374,14 @@ class SystemConfigAdminForm(forms.ModelForm):
                     else 'Audit Log Retention Days must be a positive integer.'
                 )
             return str(parsed)
+        if category == 'iframe_allowed_hosts':
+            hosts, invalid = SystemConfig.parse_host_list(value)
+            if invalid:
+                raise forms.ValidationError(
+                    '以下不是有效的域名：{}'.format('、'.join(invalid)) if _is_zh_mode()
+                    else 'Not valid host names: {}'.format(', '.join(invalid))
+                )
+            return '\n'.join(hosts)
         return (value or '').strip()
 
     def __init__(self, *args, **kwargs):
@@ -599,7 +616,7 @@ class CustomAdminSite(AdminSite):
         if request.method != 'POST':
             return JsonResponse({'error': 'Method not allowed.'}, status=405)
         content = request.POST.get('content', '')
-        rendered = markdown.markdown(escape(content), extensions=['extra']) if content else ''
+        rendered = render_markdown(content) if content else ''
         return JsonResponse({'html': rendered})
 
     def _require_superuser(self, request):
@@ -1480,7 +1497,7 @@ class DraftSaveMixin:
         return super().response_add(request, obj, post_url_continue)
 
 
-class BaseAdmin(admin.ModelAdmin):
+class BaseAdmin(ChangedFieldsOnlyMixin, admin.ModelAdmin):
     # custom.css, dark_mode.css and dark_mode.js are loaded once for every admin page
     # by templates/admin/base_site.html. Re-adding them through Media loaded them a
     # second time after theme.css (overriding it) and created a duplicate theme toggle.
@@ -1822,7 +1839,7 @@ class ProfileAdmin(DraftSaveMixin, BaseAdmin):
         if request.method != 'POST':
             return JsonResponse({'error': _('Unsupported request method')}, status=405)
         content = request.POST.get('content', '')
-        rendered = markdown.markdown(escape(content), extensions=['extra']) if content else ''
+        rendered = render_markdown(content) if content else ''
         return JsonResponse({'html': rendered})
     
     def sync_publications(self, request, profile_id):
@@ -2136,7 +2153,7 @@ class PublicationAdmin(DraftSaveMixin, BaseAdmin):
     
     fieldsets = (
         (_('Basic Information'), {
-            'fields': ('title', 'authors', 'journal', 'year', 'date', 'is_active', 'is_draft', 'order', 'image')
+            'fields': ('title', 'authors', 'journal', 'year', 'date', 'is_active', 'is_draft', 'order', 'image', 'stretch_image')
         }),
         (_('Detail Page'), {
             'fields': ('enable_detail', 'detail_content', 'detail_content_zh'),
@@ -2186,6 +2203,7 @@ class PublicationAdmin(DraftSaveMixin, BaseAdmin):
             'detail_content': '\u8be6\u60c5\u5185\u5bb9',
             'detail_content_zh': '\u8be6\u60c5\u5185\u5bb9\uff08\u4e2d\u6587\uff09',
             'image': '\u56fe\u7247',
+            'stretch_image': '拉伸图片',
             'highlighted_authors': '\u9ad8\u4eae\u4f5c\u8005',
             'corresponding_authors': '\u901a\u8baf\u4f5c\u8005',
             'bibtex_key': 'BibTeX \u952e',
@@ -2235,11 +2253,11 @@ class PublicationAdmin(DraftSaveMixin, BaseAdmin):
         if request.method != 'POST':
             return JsonResponse({'error': _('Unsupported request method')}, status=405)
         content = request.POST.get('content', '')
-        html = markdown.markdown(escape(content), extensions=['extra']) if content else ''
+        html = render_markdown(content) if content else ''
         return JsonResponse({'html': html})
 
     def _detail_preview_html(self, content):
-        return markdown.markdown(escape(content or ''), extensions=['extra']) if content else ''
+        return render_markdown(content or '') if content else ''
 
     def _read_template_file(self, filename):
         path = os.path.join(settings.BASE_DIR, 'templates', filename)
@@ -2319,31 +2337,46 @@ class PublicationAdmin(DraftSaveMixin, BaseAdmin):
             'zh': str(data.get('detail_content_zh') or data.get('zh') or '').strip(),
         }
 
+    def _ai_publication(self, request, object_id):
+        """The publication the AI endpoints act on, or a JsonResponse error."""
+        publication = self.get_object(request, object_id)
+        if publication is None:
+            return None, JsonResponse({'error': _('Publication must be saved before AI generation.')}, status=404)
+        if not self.has_change_permission(request, publication):
+            return None, JsonResponse({'error': _('Permission denied.')}, status=403)
+        return publication, None
+
     def ai_providers(self, request, object_id):
+        """Active, complete providers - listed at once, without live calls.
+
+        (Probing every provider on each dialog open was slow, spent tokens, and a failed
+        probe even disabled the provider.) The last health-check result is passed along.
+        """
         if request.method != 'GET':
             return JsonResponse({'error': _('Unsupported request method')}, status=405)
-        from .ai_services import check_ai_config
+        _publication, error = self._ai_publication(request, object_id)
+        if error:
+            return error
         results = []
-        for item in AIConfig.objects.all().order_by('-is_default', 'name'):
+        for item in AIConfig.objects.filter(is_active=True).order_by('-is_default', 'name'):
             if not item.is_complete_for_text():
                 continue
-            checked = check_ai_config(item)
-            if checked.get('ok') is True:
-                results.append({
-                    'id': item.pk,
-                    'name': item.name,
-                    'provider': item.provider,
-                    'model_name': item.model_name,
-                    'is_default': item.is_default,
-                })
+            results.append({
+                'id': item.pk,
+                'name': item.name,
+                'provider': item.provider,
+                'model_name': item.model_name,
+                'is_default': item.is_default,
+                'last_check_ok': item.last_check_ok,
+            })
         return JsonResponse({'providers': results})
 
     def generate_detail(self, request, object_id):
         if request.method != 'POST':
             return JsonResponse({'error': _('Unsupported request method')}, status=405)
-        publication = self.get_object(request, object_id)
-        if publication is None:
-            return JsonResponse({'error': _('Publication must be saved before AI generation.')}, status=404)
+        publication, error = self._ai_publication(request, object_id)
+        if error:
+            return error
         try:
             payload = json.loads(request.body.decode('utf-8') or '{}')
         except Exception:
@@ -2357,10 +2390,11 @@ class PublicationAdmin(DraftSaveMixin, BaseAdmin):
         source_data = self._publication_ai_payload(publication, metadata)
         template_zh = self._read_template_file('paper_introduction_framework.md')
         template_en = self._read_template_file('paper_introduction_framework_en.md')
-        system_prompt = (
-            'You are a rigorous research writing assistant. Generate publication detail content in Markdown. '
-            'Return strict JSON only with keys "detail_content" and "detail_content_zh". '
-            'Do not fabricate facts that are not supported by metadata or extracted file text; state uncertainty where needed.'
+        # The provider's own System Prompt (AI Configurations) replaces the default role text;
+        # the output contract below is always appended because the response is parsed.
+        output_contract = (
+            'Task: generate publication detail content in Markdown. '
+            'Return strict JSON only with keys "detail_content" and "detail_content_zh".'
         )
         user_prompt = json.dumps({
             'task': 'Generate or revise homepage publication detail introduction.',
@@ -2375,10 +2409,11 @@ class PublicationAdmin(DraftSaveMixin, BaseAdmin):
                 'Use the provided templates as structure, but adapt to the actual paper.',
                 'Prefer evidence from PDF text when available.',
             ],
-        }, ensure_ascii=False)
+        }, ensure_ascii=False, default=str)  # dates from the saved publication
         try:
             from .ai_services import generate_text_with_provider
-            content = generate_text_with_provider(provider_id, system_prompt, user_prompt, temperature=0.2)
+            content = generate_text_with_provider(provider_id, None, user_prompt, temperature=0.2,
+                                                  output_contract=output_contract)
             parsed = self._parse_llm_detail_response(content)
         except Exception as exc:
             return JsonResponse({'error': str(exc)}, status=500)
@@ -2392,9 +2427,9 @@ class PublicationAdmin(DraftSaveMixin, BaseAdmin):
     def save_detail(self, request, object_id):
         if request.method != 'POST':
             return JsonResponse({'error': _('Unsupported request method')}, status=405)
-        publication = self.get_object(request, object_id)
-        if publication is None:
-            return JsonResponse({'error': _('Publication does not exist.')}, status=404)
+        publication, error = self._ai_publication(request, object_id)
+        if error:
+            return error
         try:
             payload = json.loads(request.body.decode('utf-8') or '{}')
         except Exception:
@@ -2403,6 +2438,8 @@ class PublicationAdmin(DraftSaveMixin, BaseAdmin):
         publication.detail_content_zh = payload.get('detail_content_zh') or ''
         publication.enable_detail = True
         publication.save(update_fields=['detail_content', 'detail_content_zh', 'enable_detail', 'updated_at'])
+        audit.record('object_change', object_repr='Publication: {}'.format(publication)[:200],
+                     message='AI-generated detail content saved.')
         return JsonResponse({'ok': True})
 
     def _entry_to_raw_bibtex(self, entry):
@@ -2634,7 +2671,7 @@ class ResearchAdmin(DraftSaveMixin, BaseAdmin):
             'fields': ('start_date', 'end_date', 'is_current')
         }),
         (_('Media'), {
-            'fields': ('image',)
+            'fields': ('image', 'stretch_image')
         }),
         (_('Timestamps'), {
             'fields': ('display_time', 'created_at', 'updated_at'),
@@ -2655,6 +2692,7 @@ class ResearchAdmin(DraftSaveMixin, BaseAdmin):
             'end_date': '\u7ed3\u675f\u65f6\u95f4',
             'is_current': '\u6b63\u5728\u8fdb\u884c',
             'image': '\u56fe\u7247',
+            'stretch_image': '拉伸图片',
             'is_active': '\u542f\u7528',
             'is_draft': '\u8349\u7a3f',
             'order': '\u6392\u5e8f',
@@ -2671,7 +2709,7 @@ class ResearchAdmin(DraftSaveMixin, BaseAdmin):
         js = (_static_v('js/admin/markdown_preview.js'),)
 
 @admin.register(SystemConfig)
-class SystemConfigAdmin(admin.ModelAdmin):
+class SystemConfigAdmin(ChangedFieldsOnlyMixin, admin.ModelAdmin):
     form = SystemConfigAdminForm
     list_display = ('category_display', 'value', 'description_display', 'is_active')
     list_filter = (SystemConfigCategoryFilter, 'is_active')
@@ -2700,6 +2738,8 @@ class SystemConfigAdmin(admin.ModelAdmin):
                 default_value = '168'
             elif category == 'audit_log_retention_days':
                 default_value = '180'
+            elif category == 'iframe_allowed_hosts':
+                default_value = '\n'.join(SystemConfig.DEFAULT_IFRAME_ALLOWED_HOSTS)
             else:
                 default_value = ''
             SystemConfig.objects.create(
@@ -2755,6 +2795,17 @@ class SystemConfigAdmin(admin.ModelAdmin):
                 '登录日志和操作日志的保留天数，默认 180 天；超过期限的日志每小时自动清理一次。'
                 if _is_zh_mode()
                 else 'How many days login and operation logs are kept (default 180). Older entries are removed hourly.'
+            )
+        if obj and obj.category == 'iframe_allowed_hosts':
+            form.base_fields['value'].widget = forms.Textarea(attrs={'rows': 8, 'spellcheck': 'false'})
+            form.base_fields['value'].help_text = (
+                'Markdown 内容中允许通过 &lt;iframe&gt; 嵌入的网站域名，每行一个（也可用逗号分隔）。'
+                '只允许 https；“*.example.com”表示 example.com 的所有子域名；粘贴完整网址会自动只保留域名。'
+                '留空或停用此项则不允许任何 iframe。'
+                if _is_zh_mode()
+                else 'Sites that Markdown content may embed with &lt;iframe&gt;, one host per line (commas also work). '
+                     'Only https pages are embedded; "*.example.com" covers every subdomain of example.com; '
+                     'a pasted URL is reduced to its host. Leave empty or deactivate to allow no iframes.'
             )
         if obj and obj.category == 'scholar_proxy':
             form.base_fields['value'].help_text = _('Format: http://username:password@host:port or http://host:port')
@@ -2907,6 +2958,10 @@ class AIConfigAdminForm(_SecretFieldsMixin, forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._apply_secret_widgets()
+        # Show the prompt actually in effect: an empty value means the default.
+        if 'system_prompt' in self.fields and not (self.initial.get('system_prompt') or '').strip():
+            from .ai_services import DEFAULT_SYSTEM_PROMPT
+            self.initial['system_prompt'] = DEFAULT_SYSTEM_PROMPT
 
     def clean(self):
         data = super().clean()
@@ -2917,16 +2972,22 @@ class AIConfigAdminForm(_SecretFieldsMixin, forms.ModelForm):
         return _validate_ai_config_json(self.cleaned_data.get('config_json', ''))
 
 
-class AIConfigAdmin(admin.ModelAdmin):
+class AIConfigAdmin(ChangedFieldsOnlyMixin, admin.ModelAdmin):
     form = AIConfigAdminForm
-    list_display = ('name', 'provider', 'model_name', 'base_url', 'check_status', 'test_link', 'is_default', 'is_active', 'updated_at')
+    list_display = ('name', 'provider', 'model_name', 'token_usage', 'check_status', 'test_link', 'is_default', 'is_active', 'base_url')
     list_filter = ('provider', 'is_default', 'is_active', 'last_check_ok')
     search_fields = ('name', 'provider', 'model_name', 'base_url', 'description')
-    readonly_fields = ('last_check_at', 'last_check_ok', 'last_check_message')
-    actions = ('check_selected_availability',)
+    readonly_fields = ('last_check_at', 'last_check_ok', 'last_check_message', 'usage_summary')
+    actions = ('check_selected_availability', 'reset_token_usage')
     fieldsets = (
         (_('Basic Information'), {
             'fields': ('name', 'provider', 'model_name', 'base_url', 'api_key')
+        }),
+        (_bilingual_label('System Prompt', '系统提示词'), {
+            'fields': ('system_prompt',)
+        }),
+        (_bilingual_label('Token Usage', 'Token 用量'), {
+            'fields': ('usage_summary',)
         }),
         (_('Advanced Configuration'), {
             'fields': ('config_json', 'description', 'is_default', 'is_active')
@@ -2938,7 +2999,20 @@ class AIConfigAdmin(admin.ModelAdmin):
     )
 
     def get_form(self, request, obj=None, **kwargs):
+        from .ai_services import DEFAULT_SYSTEM_PROMPT
         form = super().get_form(request, obj, **kwargs)
+        field = form.base_fields.get('system_prompt')
+        if field is not None:
+            field.widget = forms.Textarea(attrs={'rows': 6, 'class': 'vLargeTextField'})
+            field.initial = DEFAULT_SYSTEM_PROMPT
+            field.help_text = (
+                '发送给该模型的系统提示词（角色与写作要求），用于 AI 生成论文详情等。'
+                '输出格式要求（返回 JSON）会自动附加，无需写在这里。清空后恢复默认。'
+                if _is_zh_mode() else
+                'System prompt sent to this model (role and writing rules), used by AI generation such as '
+                'publication details. The required output format (JSON) is appended automatically. '
+                'Clear it to go back to the default.'
+            )
         if 'config_json' in form.base_fields:
             form.base_fields['config_json'].required = False
             form.base_fields['config_json'].help_text = (
@@ -2948,6 +3022,7 @@ class AIConfigAdmin(admin.ModelAdmin):
             )
         return _apply_zh_field_labels(form, {
             'name': '\u540d\u79f0',
+            'system_prompt': '系统提示词',
             'provider': '\u63d0\u4f9b\u5546',
             'base_url': '\u0042\u0061\u0073\u0065 \u0055\u0052\u004c',
             'api_key': '\u0041\u0050\u0049 \u5bc6\u94a5',
@@ -2962,9 +3037,58 @@ class AIConfigAdmin(admin.ModelAdmin):
         })
 
     def save_model(self, request, obj, form, change):
+        from .ai_services import DEFAULT_SYSTEM_PROMPT
+        # Unchanged default text is stored as empty, so later improvements of the default apply.
+        if (obj.system_prompt or '').strip() == DEFAULT_SYSTEM_PROMPT.strip():
+            obj.system_prompt = ''
         if obj.is_default:
             AIConfig.objects.exclude(pk=obj.pk).update(is_default=False)
         super().save_model(request, obj, form, change)
+
+    # ---- token usage ----
+    @staticmethod
+    def _fmt(n):
+        n = int(n or 0)
+        if n >= 1_000_000:
+            return '{:.2f}M'.format(n / 1_000_000)
+        if n >= 10_000:
+            return '{:.1f}K'.format(n / 1000)
+        return '{:,}'.format(n)
+
+    def token_usage(self, obj):
+        zh = _is_zh_mode()
+        if not obj.request_count:
+            return format_html('<span class="ai-usage-empty">{}</span>', '未使用' if zh else 'Unused')
+        title = ('输入 {} / 输出 {} / 共 {} 次调用' if zh else 'Input {} / output {} / {} calls').format(
+            '{:,}'.format(obj.prompt_tokens), '{:,}'.format(obj.completion_tokens), obj.request_count)
+        return format_html(
+            '<span class="ai-usage" title="{}"><strong>{}</strong> <small>{} {}</small></span>',
+            title, self._fmt(obj.total_tokens), obj.request_count, '次' if zh else 'calls')
+    token_usage.short_description = _bilingual_label('Tokens used', 'Token 消耗')
+    token_usage.admin_order_field = 'total_tokens'
+
+    def usage_summary(self, obj):
+        zh = _is_zh_mode()
+        if not obj or not obj.pk or not obj.request_count:
+            return '尚未调用。' if zh else 'Not used yet.'
+        last = timezone.localtime(obj.last_used_at).strftime('%Y-%m-%d %H:%M') if obj.last_used_at else '-'
+        rows = [
+            ('总计' if zh else 'Total', '{:,}'.format(obj.total_tokens)),
+            ('输入' if zh else 'Input', '{:,}'.format(obj.prompt_tokens)),
+            ('输出' if zh else 'Output', '{:,}'.format(obj.completion_tokens)),
+            ('调用次数' if zh else 'Calls', '{:,}'.format(obj.request_count)),
+            ('最近使用' if zh else 'Last used', last),
+        ]
+        cells = format_html_join('', '<div class="ai-usage-cell"><span>{}</span><strong>{}</strong></div>', rows)
+        note = ('按服务商返回的 usage 统计，包含生成和可用性检测。' if zh
+                else "As reported by the provider's usage field; includes generations and availability checks.")
+        return format_html('<div class="ai-usage-grid">{}</div><div class="help">{}</div>', cells, note)
+    usage_summary.short_description = _bilingual_label('Usage', '用量')
+
+    def reset_token_usage(self, request, queryset):
+        queryset.update(request_count=0, prompt_tokens=0, completion_tokens=0, total_tokens=0, last_used_at=None)
+        self.message_user(request, '已清零所选模型的 Token 统计。' if _is_zh_mode() else 'Token counters reset.')
+    reset_token_usage.short_description = _bilingual_label('Reset token counters', '清零 Token 统计')
 
     def get_urls(self):
         urls = super().get_urls()
@@ -3051,6 +3175,7 @@ class AIConfigAdmin(admin.ModelAdmin):
 
     class Media:
         js = (_static_v('js/admin/ai_config_json_validate.js'),)
+        css = {'all': (_static_v('css/admin/publication_admin.css'),)}  # token usage styles
 
 class NewsAdmin(DraftSaveMixin, BaseAdmin):
     list_display = ('title', 'enable_detail', 'is_active', 'is_draft', 'order', 'display_time', 'created_at', 'updated_at')
@@ -3067,7 +3192,7 @@ class NewsAdmin(DraftSaveMixin, BaseAdmin):
             )
         }),
         (_('Media'), {
-            'fields': ('image',)
+            'fields': ('image', 'stretch_image')
         }),
         (_('Timestamps'), {
             'fields': ('display_time', 'created_at', 'updated_at'),
@@ -3091,6 +3216,7 @@ class NewsAdmin(DraftSaveMixin, BaseAdmin):
             'summary_zh': '\u6458\u8981\uff08\u4e2d\u6587\uff09',
             'enable_detail': '\u5f00\u542f\u8be6\u60c5\u9875',
             'image': '图片',
+            'stretch_image': '拉伸图片',
             'is_active': '启用',
             'is_draft': '草稿',
             'order': '排序',

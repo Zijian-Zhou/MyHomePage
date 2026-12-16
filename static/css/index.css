@@ -943,12 +943,19 @@ button.publication-action {
 
 .news-detail-image {
     margin: 1.25rem 0;
+    text-align: center;
 }
 
+/* Detail pages show the picture as it is: never enlarged or cropped, only scaled
+   down (proportions kept) when it is wider than the page or taller than 460px. */
 .news-detail-image img {
-    width: 100%;
+    display: block;
+    width: auto;
+    height: auto;
+    max-width: 100%;
     max-height: 460px;
-    object-fit: cover;
+    margin: 0 auto;
+    object-fit: contain;
     border-radius: 8px;
     box-shadow: 0 2px 4px var(--shadow-color);
 }
@@ -978,10 +985,20 @@ button.publication-action {
 }
 
 .news-detail-content img,
-.news-detail-content video,
-.news-detail-content iframe {
+.news-detail-content video {
     max-width: 100%;
     height: auto;
+}
+
+/* "height: auto" would shrink an iframe to 150px and ignore its height attribute. */
+.news-detail-content iframe {
+    max-width: 100%;
+}
+
+.news-detail-content iframe:not([height]) {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 16 / 9;
 }
 
 .news-detail-content pre {
@@ -1070,11 +1087,21 @@ button.publication-action {
 }
 
 .custom-section .section-content img,
-.custom-section .section-content video,
-.custom-section .section-content iframe {
+.custom-section .section-content video {
     max-width: 100%;
     height: auto;
     border-radius: 8px;
+}
+
+.custom-section .section-content iframe {
+    max-width: 100%;
+    border-radius: 8px;
+}
+
+.custom-section .section-content iframe:not([height]) {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 16 / 9;
 }
 
 .custom-section .section-content pre {

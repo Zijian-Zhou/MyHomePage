@@ -8,6 +8,7 @@ from django.utils import timezone
 from django.utils.html import escape
 from django.utils.safestring import mark_safe
 import markdown
+from .markdown_render import render_markdown
 import hashlib
 import secrets
 from .crypto_fields import EncryptedTextField
@@ -109,7 +110,7 @@ class Profile(models.Model):
         content = self.get_display_bio()
         if not content:
             return ''
-        return markdown.markdown(escape(content), extensions=['extra'])
+        return render_markdown(content)
 
     def get_display_bio(self):
         if _use_zh_content() and self.bio_zh:
@@ -205,6 +206,11 @@ class Publication(models.Model):
     is_draft = models.BooleanField(_('Draft'), default=False)
     order = models.IntegerField(_('Order'), default=0)
     image = models.ImageField(_('Image'), upload_to='publication_images/', blank=True, null=True)
+    stretch_image = models.BooleanField(
+        _('Stretch Image'), default=True,
+        help_text=_('Homepage card: fill the fixed 4:3 image area (cropped around the centre). '
+                    'Off: show the whole picture at the card width.'),
+    )
     display_time = models.DateTimeField(_('Display Time'), default=timezone.now)
     created_at = models.DateTimeField(_('Created at'), auto_now_add=True)
     updated_at = models.DateTimeField(_('Updated at'), auto_now=True)
@@ -270,7 +276,7 @@ class Publication(models.Model):
         content = self.get_display_detail_content()
         if not content:
             return ''
-        return markdown.markdown(escape(content), extensions=['extra'])
+        return render_markdown(content)
 
     def get_info_summary_markdown(self):
         lines = [
@@ -294,7 +300,7 @@ class Publication(models.Model):
     def get_formatted_detail_or_summary(self):
         if self.enable_detail and self.get_display_detail_content():
             return self.get_formatted_detail_content()
-        return markdown.markdown(escape(self.get_info_summary_markdown()), extensions=['extra'])
+        return render_markdown(self.get_info_summary_markdown())
 
 
 class PublicationFile(models.Model):
@@ -376,6 +382,11 @@ class Research(models.Model):
     is_draft = models.BooleanField(_('Draft'), default=False)
     order = models.IntegerField(_('Order'), default=0)
     image = models.ImageField(upload_to='research_images/', blank=True, null=True)
+    stretch_image = models.BooleanField(
+        _('Stretch Image'), default=True,
+        help_text=_('Homepage card: fill the fixed 4:3 image area (cropped around the centre). '
+                    'Off: show the whole picture at the card width.'),
+    )
     display_time = models.DateTimeField(_('Display Time'), default=timezone.now)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -409,13 +420,13 @@ class Research(models.Model):
         description = self.get_display_description()
         if not description:
             return ''
-        return markdown.markdown(escape(description), extensions=['extra'])
+        return render_markdown(description)
 
     def get_formatted_summary(self):
         summary = self.get_display_summary()
         if not summary:
             return ''
-        return markdown.markdown(escape(summary), extensions=['extra'])
+        return render_markdown(summary)
 
     def clean(self):
         super().clean()
@@ -440,6 +451,7 @@ class SystemConfig(models.Model):
         ('footer_items', _('Footer Items')),
         ('resource_log_retention_hours', _('Resource Log Retention Hours')),
         ('audit_log_retention_days', _('Audit Log Retention Days')),
+        ('iframe_allowed_hosts', _('Iframe Allowed Hosts')),
     ]
     
     category = models.CharField(max_length=50, choices=CATEGORY_CHOICES, verbose_name=_('Category'))
@@ -467,6 +479,7 @@ class SystemConfig(models.Model):
                 'footer_items': '页脚显示项',
                 'resource_log_retention_hours': '\u8d44\u6e90\u76d1\u63a7\u65e5\u5fd7\u4fdd\u7559\u65f6\u957f',
                 'audit_log_retention_days': '审计日志保留天数',
+                'iframe_allowed_hosts': 'iframe 允许的域名',
             }
             return zh_labels.get(self.category, self.category)
         return self.get_category_display()
@@ -601,6 +614,52 @@ class SystemConfig(models.Model):
         except (ValueError, TypeError):
             return 180
 
+    # Video hosts allowed in <iframe> embeds until the setting is edited.
+    DEFAULT_IFRAME_ALLOWED_HOSTS = (
+        'www.youtube.com', 'youtube.com', 'www.youtube-nocookie.com',
+        'player.vimeo.com', 'player.bilibili.com', 'www.bilibili.com',
+    )
+
+    @staticmethod
+    def parse_host_list(value):
+        """Split a host list (lines, commas or spaces) into normalised entries.
+
+        Returns (hosts, invalid). A pasted URL is reduced to its host; "*.example.com"
+        stands for every subdomain of example.com.
+        """
+        import re
+        from urllib.parse import urlsplit
+        hosts, invalid = [], []
+        for raw in re.split(r'[\s,;]+', value or ''):
+            entry = raw.strip().lower().rstrip('.')
+            if not entry:
+                continue
+            if '://' in entry:
+                entry = urlsplit(entry).hostname or ''
+            else:
+                entry = entry.split('/', 1)[0].split(':', 1)[0]
+            wildcard = entry.startswith('*.')
+            name = entry[2:] if wildcard else entry
+            if re.fullmatch(r'(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}', name or ''):
+                if entry not in hosts:
+                    hosts.append(entry)
+            else:
+                invalid.append(raw.strip())
+        return hosts, invalid
+
+    @classmethod
+    def get_iframe_allowed_hosts(cls):
+        """Hosts whose https pages may be embedded with <iframe> in Markdown content.
+
+        No configuration row yet: the defaults. An empty (or inactive) value: no iframes.
+        """
+        row = cls.objects.filter(category='iframe_allowed_hosts').first()
+        if row is None:
+            return list(cls.DEFAULT_IFRAME_ALLOWED_HOSTS)
+        if not row.is_active:
+            return []
+        return cls.parse_host_list(row.value)[0]
+
 
 def _bilingual(en, zh):
     """Label that follows the active language (used where .po entries do not exist)."""
@@ -734,8 +793,17 @@ class AIConfig(models.Model):
     api_key = EncryptedTextField(_('API Key'), blank=True, default='')  # encrypted at rest
     model_name = models.CharField(_('Model'), max_length=200, blank=True, default='')
     config_json = models.TextField(_('Configuration JSON'), blank=True, default='')
+    # Empty = ai_services.DEFAULT_SYSTEM_PROMPT. The JSON output contract required by a
+    # task is appended by the caller and cannot be edited here.
+    system_prompt = models.TextField(_('System Prompt'), blank=True, default='')
     description = models.TextField(_('Description'), blank=True, default='')
     is_default = models.BooleanField(_('Default'), default=False)
+    # Token usage reported by the provider (every call: generations and health checks).
+    request_count = models.PositiveIntegerField(_('Requests'), default=0)
+    prompt_tokens = models.BigIntegerField(_('Input tokens'), default=0)
+    completion_tokens = models.BigIntegerField(_('Output tokens'), default=0)
+    total_tokens = models.BigIntegerField(_('Total tokens'), default=0)
+    last_used_at = models.DateTimeField(_('Last used'), null=True, blank=True)
     is_active = models.BooleanField(_('Is Active'), default=True)
     last_check_at = models.DateTimeField(_('Last Check At'), null=True, blank=True)
     last_check_ok = models.BooleanField(_('Last Check OK'), null=True, blank=True)
@@ -831,6 +899,11 @@ class News(models.Model):
     content_zh = models.TextField(_('Content (Chinese)'), blank=True, default='')
     enable_detail = models.BooleanField(_('Enable Detail Page'), default=False)
     image = models.ImageField(_('Image'), upload_to='news_images/', blank=True, null=True)
+    stretch_image = models.BooleanField(
+        _('Stretch Image'), default=True,
+        help_text=_('Homepage card: fill the fixed 4:3 image area (cropped around the centre). '
+                    'Off: show the whole picture at the card width.'),
+    )
     display_time = models.DateTimeField(_('Display Time'), default=timezone.now)
     created_at = models.DateTimeField(_('Created at'), auto_now_add=True)
     updated_at = models.DateTimeField(_('Updated at'), auto_now=True)
@@ -868,13 +941,13 @@ class News(models.Model):
         content = self.get_display_content()
         if not content:
             return ''
-        return markdown.markdown(escape(content), extensions=['extra'])
+        return render_markdown(content)
 
     def get_formatted_summary(self):
         summary = self.get_display_summary()
         if not summary:
             return ''
-        return markdown.markdown(escape(summary), extensions=['extra'])
+        return render_markdown(summary)
 
     @staticmethod
     def _truncate_summary(value, limit):
@@ -968,7 +1041,7 @@ class SectionItem(models.Model):
         content = self.get_display_content()
         if not content:
             return ''
-        return markdown.markdown(escape(content), extensions=['extra'])
+        return render_markdown(content)
 
     def get_display_detail_content(self):
         """Detail-page text; falls back to the card content when left empty."""
@@ -980,7 +1053,7 @@ class SectionItem(models.Model):
         content = self.get_display_detail_content()
         if not content:
             return ''
-        return markdown.markdown(escape(content), extensions=['extra'])
+        return render_markdown(content)
 
     def get_card_title(self):
         """Title shown on the card and detail page; falls back to the section title."""

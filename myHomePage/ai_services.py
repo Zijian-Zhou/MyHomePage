@@ -9,7 +9,7 @@ from .models import AIConfig
 
 
 class BaseLLMProvider(object):
-    def chat(self, model, messages, params=None):
+    def chat(self, model, messages, params=None, timeout=45, retries=3):
         raise NotImplementedError
 
 
@@ -31,7 +31,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             headers['Authorization'] = 'Bearer {}'.format(self.api_key)
         return headers
 
-    def chat(self, model, messages, params=None):
+    def chat(self, model, messages, params=None, timeout=45, retries=3):
         if not self.api_base:
             raise RuntimeError('API base is empty')
         if not model:
@@ -43,16 +43,17 @@ class OpenAICompatibleProvider(BaseLLMProvider):
 
         endpoint = '{}/chat/completions'.format(self.api_base)
         last_response = None
-        for attempt in range(3):
+        attempts = max(1, int(retries))
+        for attempt in range(attempts):
             try:
                 response = self.session.post(
                     endpoint,
                     headers=self._headers(),
                     json=payload,
-                    timeout=45,
+                    timeout=(15, timeout),
                 )
                 last_response = response
-                if response.status_code in self.RETRY_STATUS and attempt < 2:
+                if response.status_code in self.RETRY_STATUS and attempt < attempts - 1:
                     retry_after = response.headers.get('Retry-After', '')
                     sleep_seconds = int(retry_after) if str(retry_after).isdigit() else min(8, 2 ** attempt)
                     time.sleep(max(1, sleep_seconds))
@@ -62,7 +63,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
                 try:
                     return response.json()
                 except ValueError:
-                    if attempt < 2:
+                    if attempt < attempts - 1:
                         time.sleep(min(8, 2 ** attempt))
                         continue
                     raise RuntimeError('LLM response JSON parse failed.')
@@ -71,9 +72,11 @@ class OpenAICompatibleProvider(BaseLLMProvider):
                 requests.exceptions.ReadTimeout,
                 requests.exceptions.ChunkedEncodingError,
             ) as exc:
-                if attempt < 2:
+                if attempt < attempts - 1:
                     time.sleep(min(8, 2 ** attempt))
                     continue
+                if isinstance(exc, requests.exceptions.ReadTimeout):
+                    raise RuntimeError('The LLM did not answer within {} seconds.'.format(timeout))
                 raise RuntimeError('LLM network error after retries: {}'.format(exc))
 
         if last_response is not None:
@@ -106,6 +109,42 @@ def _content_from_response(response):
     return str(message.get('content') or '').strip()
 
 
+DEFAULT_SYSTEM_PROMPT = (
+    'You are a rigorous research writing assistant. Write clear, well-structured Markdown for an '
+    'academic homepage. Do not fabricate facts that are not supported by the provided metadata or '
+    'extracted file text; state uncertainty where needed.'
+)
+
+
+def record_usage(config_id, response):
+    """Add the token usage of one provider response to its AIConfig counters."""
+    if not config_id or not isinstance(response, dict):
+        return
+    from django.db.models import F
+    usage = response.get('usage') or {}
+
+    def number(*names):
+        for name in names:
+            try:
+                value = int(usage.get(name) or 0)
+            except (TypeError, ValueError):
+                value = 0
+            if value:
+                return value
+        return 0
+
+    prompt = number('prompt_tokens', 'input_tokens')
+    completion = number('completion_tokens', 'output_tokens')
+    total = number('total_tokens') or prompt + completion
+    AIConfig.objects.filter(pk=config_id).update(
+        request_count=F('request_count') + 1,
+        prompt_tokens=F('prompt_tokens') + prompt,
+        completion_tokens=F('completion_tokens') + completion,
+        total_tokens=F('total_tokens') + total,
+        last_used_at=timezone.now(),
+    )
+
+
 def probe_provider_config(config):
     """Check whether one provider can answer a small chat-completions request."""
     if not config.get('api_key'):
@@ -121,6 +160,7 @@ def probe_provider_config(config):
             messages=[{'role': 'user', 'content': 'Reply with: pong'}],
             params={'temperature': 0},
         )
+        record_usage(config.get('id'), response)
         if not _content_from_response(response):
             return False, 'Probe response is empty'
         return True, ''
@@ -208,7 +248,7 @@ def generate_text(system_prompt, user_prompt, temperature=0.2):
     return generate_text_with_config(config, system_prompt, user_prompt, temperature)
 
 
-def generate_text_with_config(config, system_prompt, user_prompt, temperature=0.2):
+def generate_text_with_config(config, system_prompt, user_prompt, temperature=0.2, timeout=45, retries=3):
     provider = build_provider(config)
     response = provider.chat(
         model=config.get('model_name'),
@@ -217,17 +257,33 @@ def generate_text_with_config(config, system_prompt, user_prompt, temperature=0.
             {'role': 'user', 'content': user_prompt or ''},
         ],
         params={'temperature': temperature},
+        timeout=timeout,
+        retries=retries,
     )
+    record_usage(config.get('id'), response)
     content = _content_from_response(response)
     if not content:
         raise RuntimeError('LLM returned empty response')
     return content
 
 
-def generate_text_with_provider(provider_id, system_prompt, user_prompt, temperature=0.2):
+def generate_text_with_provider(provider_id, system_prompt, user_prompt, temperature=0.2, output_contract='',
+                                timeout=180, retries=1):
+    """Long-form generation with one chosen provider.
+
+    ``system_prompt`` is only the fallback: the provider's own System Prompt (AIConfig) wins.
+    ``output_contract`` (e.g. "return strict JSON ...") is always appended. A slow answer
+    is given ``timeout`` seconds and is not re-sent on timeout.
+    """
     item = AIConfig.objects.filter(pk=provider_id).first()
     if not item:
         raise RuntimeError('Selected LLM provider does not exist')
+    if not item.is_active:
+        raise RuntimeError('Selected LLM provider is disabled')
     if not item.is_complete_for_text():
         raise RuntimeError('Selected LLM provider is incomplete')
-    return generate_text_with_config(item.to_provider_config(), system_prompt, user_prompt, temperature)
+    prompt = (item.system_prompt or '').strip() or system_prompt or DEFAULT_SYSTEM_PROMPT
+    if output_contract:
+        prompt = prompt.rstrip() + chr(10) * 2 + output_contract.strip()
+    return generate_text_with_config(item.to_provider_config(), prompt, user_prompt, temperature,
+                                     timeout=timeout, retries=retries)

@@ -1,5 +1,6 @@
 {% extends 'base.html' %}
 {% load i18n %}
+{% load media_tags %}
 {% load static %}
 
 {% block title %}{{ news.get_display_title }}{% endblock %}
@@ -15,7 +16,7 @@
                     <p class="date news-detail-date">{{ news.display_time|date:"Y-m-d H:i" }}</p>
                     {% if news.image %}
                     <div class="news-detail-image">
-                        <img src="{{ news.image.url }}" alt="{{ news.get_display_title }}">
+                        {% thumbnail news.image 1200 as t %}<img src="{{ t.url }}" data-full="{{ t.full_url }}" alt="{{ news.get_display_title }}"{% if t.width %} width="{{ t.width }}" height="{{ t.height }}"{% endif %} decoding="async">
                     </div>
                     {% endif %}
                     <div class="content news-detail-content">

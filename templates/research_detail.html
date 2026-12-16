@@ -1,5 +1,6 @@
 {% extends 'base.html' %}
 {% load i18n %}
+{% load media_tags %}
 
 {% block title %}{{ research.get_display_title }}{% endblock %}
 
@@ -21,7 +22,7 @@
                     </p>
                     {% if research.image %}
                     <div class="news-detail-image">
-                        <img src="{{ research.image.url }}" alt="{{ research.get_display_title }}">
+                        {% thumbnail research.image 1200 as t %}<img src="{{ t.url }}" data-full="{{ t.full_url }}" alt="{{ research.get_display_title }}"{% if t.width %} width="{{ t.width }}" height="{{ t.height }}"{% endif %} decoding="async">
                     </div>
                     {% endif %}
                     <div class="content news-detail-content">

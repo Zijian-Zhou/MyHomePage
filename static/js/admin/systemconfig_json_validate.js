@@ -1,6 +1,6 @@
 (function () {
   function detectLanguage() {
-    var cookieMatch = document.cookie.match(/(?:^|;\s*)django_language=([^;]+)/);
+    var cookieMatch = document.cookie.match(/(?:^|;\s*)myhomepage_language=([^;]+)/);
     if (cookieMatch && cookieMatch[1]) {
       var cookieLang = decodeURIComponent(cookieMatch[1]).toLowerCase();
       if (cookieLang.indexOf("zh") === 0) return "zh";

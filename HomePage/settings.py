@@ -58,6 +58,8 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    'myHomePage.compression.TextGZipMiddleware',
+    'myHomePage.partial_save.UploadRedirectMiddleware',
     'myHomePage.audit.AuditContextMiddleware',
     'myHomePage.security_monitor.SecurityMonitorMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
@@ -219,6 +221,12 @@ BACKUP_ROOT = os.getenv('BACKUP_ROOT', str(BASE_DIR / 'backups'))
 
 # Session security
 SESSION_ENGINE = 'django.contrib.sessions.backends.db'
+# Project-specific cookie names. Browsers share cookies between all ports of a host, so
+# another Django app on 127.0.0.1 (default names sessionid / csrftoken) would otherwise
+# overwrite this site's login and log the user out.
+SESSION_COOKIE_NAME = os.getenv('SESSION_COOKIE_NAME', 'myhomepage_sessionid')
+CSRF_COOKIE_NAME = os.getenv('CSRF_COOKIE_NAME', 'myhomepage_csrftoken')
+LANGUAGE_COOKIE_NAME = os.getenv('LANGUAGE_COOKIE_NAME', 'myhomepage_language')
 SESSION_COOKIE_AGE = 1800  # 30 minutes
 SESSION_SAVE_EVERY_REQUEST = True
 

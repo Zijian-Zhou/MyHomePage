@@ -206,3 +206,64 @@ html[data-theme="dark"] .page-loader {
         transition: none;
     }
 }
+
+/* ---------- Upload progress (static/js/admin/admin_form_submit.js) ---------- */
+.upload-progress {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.55rem;
+    width: min(70vw, 280px);
+}
+
+.upload-progress-track {
+    height: 8px;
+    overflow: hidden;
+    border-radius: 999px;
+    background: rgba(127, 127, 127, 0.22);
+}
+
+.upload-progress-bar {
+    width: 0;
+    height: 100%;
+    border-radius: inherit;
+    background: #4a90e2;
+    transition: width 0.2s linear;
+}
+
+.upload-progress.is-processing .upload-progress-bar {
+    background: linear-gradient(90deg, #4a90e2 0%, #8fbcf0 50%, #4a90e2 100%);
+    background-size: 200% 100%;
+    animation: upload-progress-busy 1.2s linear infinite;
+}
+
+@keyframes upload-progress-busy {
+    from { background-position: 200% 0; }
+    to { background-position: 0 0; }
+}
+
+.upload-progress-meta {
+    color: var(--loader-text);
+    font-size: 0.82rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.upload-progress-cancel {
+    align-self: center;
+    padding: 0.3rem 0.9rem;
+    border: 1px solid var(--loader-card-border);
+    border-radius: 6px;
+    background: transparent;
+    color: var(--loader-text);
+    font-size: 0.8rem;
+    cursor: pointer;
+}
+
+.upload-progress-cancel:hover {
+    color: var(--loader-title);
+    border-color: currentColor;
+}
+
+.upload-progress.is-processing .upload-progress-cancel {
+    visibility: hidden;
+}

@@ -125,7 +125,7 @@ The application supports English and Simplified Chinese, Markdown content, ORCID
 | `Section` / `SectionItem` | Custom homepage sections and their ordered Markdown entries (with optional detail pages) |
 | `MediaFile` | Managed Markdown assets with opaque access keys and activation control |
 | `SystemConfig` | Language, pagination, synchronization, footer, integration, and monitoring settings |
-| `AIConfig` | LLM provider endpoint, model, credentials, parameters, and health state |
+| `AIConfig` | LLM provider endpoint, model, credentials, parameters, and health state; per-model editable System Prompt and token usage counters |
 | `ResourceMetricLog` | Historical CPU, memory, disk, and network measurements |
 
 ### Technology stack
@@ -334,6 +334,7 @@ Most content records support `is_active`, `is_draft`, and `order`. Draft and ina
 | `enable_chinese` | Enables Chinese routes, fields, controls, and content |
 | `cards_per_page` | Maximum cards shown per section page |
 | `items_per_page` | Rows per page in every admin list (default 20, 1-500). Pages are fetched one at a time and cached in the browser tab; the cache is cleared on save/delete/actions, on logout and when the tab closes |
+| `iframe_allowed_hosts` | Hosts that Markdown content may embed with `<iframe>`, one per line (https only, sandboxed; `*.example.com` covers subdomains; a pasted URL is reduced to its host). Default: YouTube, Vimeo and Bilibili players. Empty or inactive: no iframes. `<video>` / `<audio>` are always allowed |
 | `sync_interval` | Automatic publication synchronization interval in hours; default `24` |
 | `scholar_proxy` | Optional Google Scholar proxy; direct access is attempted when empty |
 | `highlighted_authors` | Semicolon-separated authors highlighted across publications |
@@ -408,6 +409,7 @@ Google Scholar may rate-limit or block automated requests. Use synchronization c
 | `SECURITY_MONITOR_ENABLED` | `True` | Record anomalous / attack traffic in the audit log |
 | `SECURITY_FLOOD_PER_MINUTE` | `300` | Requests per minute from one IP that count as a flood |
 | `SECURITY_404_PER_MINUTE` | `30` | 404 responses per minute from one IP that count as a scan |
+| `SESSION_COOKIE_NAME` / `CSRF_COOKIE_NAME` / `LANGUAGE_COOKIE_NAME` | `myhomepage_sessionid` / `myhomepage_csrftoken` / `myhomepage_language` | Cookie names. They are project-specific because browsers share cookies between all ports of a host: another Django app on the same host using the default `sessionid` would otherwise log users out |
 | `LOGIN_MAX_ATTEMPTS` | `5` | Failed-login threshold |
 | `LOGIN_ATTEMPT_WINDOW_SECONDS` | `600` | Login-attempt window |
 | `LOGIN_LOCKOUT_SECONDS` | `900` | Lockout duration |
@@ -596,7 +598,7 @@ MyHomePage 是一个面向研究人员、学生、实验室和专业人士的自
 | `Section` / `SectionItem` | 自定义主页栏目及其中的有序 Markdown 条目（条目可启用详情页） |
 | `MediaFile` | 带访问键和激活控制的 Markdown 媒体资源 |
 | `SystemConfig` | 语言、分页、同步、页脚、外部服务和监控设置 |
-| `AIConfig` | LLM 地址、模型、凭据、参数和健康状态 |
+| `AIConfig` | LLM 地址、模型、凭据、参数和健康状态；每个模型可编辑的系统提示词和 Token 用量统计 |
 | `ResourceMetricLog` | CPU、内存、磁盘和网络历史监测数据 |
 
 ### 技术栈与项目结构
@@ -769,6 +771,7 @@ python manage.py runserver
 | `enable_chinese` | 开启中文路由、字段、控件和内容 |
 | `cards_per_page` | 每个栏目单页最多显示的卡片数量 |
 | `items_per_page` | 管理后台所有列表每页条数（默认 20，范围 1-500）。翻页时只请求当前页并缓存在当前标签页中；保存、删除、执行操作、退出登录或关闭页面时清除缓存 |
+| `iframe_allowed_hosts` | Markdown 内容中允许用 `<iframe>` 嵌入的域名，每行一个（仅 https，并启用沙箱；`*.example.com` 表示所有子域名；粘贴完整网址会自动只保留域名）。默认允许 YouTube、Vimeo 和 B 站播放器。留空或停用则不允许任何 iframe。`<video>` / `<audio>` 始终可用 |
 | `sync_interval` | 自动同步间隔，单位为小时，默认 `24` |
 | `scholar_proxy` | 可选 Google Scholar 代理；为空时尝试直连 |
 | `highlighted_authors` | 全局高亮作者，使用分号分隔 |
@@ -843,6 +846,7 @@ Google Scholar 可能限制或阻止自动请求，请控制同步频率并遵�
 | `SECURITY_MONITOR_ENABLED` | `True` | 把异常/攻击流量记录到审计日志 |
 | `SECURITY_FLOOD_PER_MINUTE` | `300` | 单个 IP 每分钟请求数超过该值视为请求过载 |
 | `SECURITY_404_PER_MINUTE` | `30` | 单个 IP 每分钟 404 次数超过该值视为扫描 |
+| `SESSION_COOKIE_NAME` / `CSRF_COOKIE_NAME` / `LANGUAGE_COOKIE_NAME` | `myhomepage_sessionid` / `myhomepage_csrftoken` / `myhomepage_language` | Cookie 名称。使用项目专属名称，因为浏览器在同一主机的所有端口之间共享 Cookie：同一主机上其他使用默认 `sessionid` 的 Django 应用会把用户挤下线 |
 | `LOGIN_MAX_ATTEMPTS` | `5` | 登录失败次数阈值 |
 | `LOGIN_ATTEMPT_WINDOW_SECONDS` | `600` | 登录失败统计窗口 |
 | `LOGIN_LOCKOUT_SECONDS` | `900` | 锁定时长 |

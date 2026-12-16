@@ -37,7 +37,7 @@
   function getCsrfToken() {
     var fieldToken = document.querySelector("input[name='csrfmiddlewaretoken']");
     if (fieldToken && fieldToken.value) return fieldToken.value;
-    return getCookie("csrftoken");
+    return getCookie("myhomepage_csrftoken");
   }
 
   function isEditableField(el) {

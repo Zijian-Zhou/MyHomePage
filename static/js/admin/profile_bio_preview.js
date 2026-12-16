@@ -6,7 +6,7 @@
   function csrfToken() {
     var field = document.querySelector("input[name='csrfmiddlewaretoken']");
     if (field && field.value) return field.value;
-    var match = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/);
+    var match = document.cookie.match(/(?:^|;\s*)myhomepage_csrftoken=([^;]+)/);
     return match ? decodeURIComponent(match[1]) : '';
   }
 
